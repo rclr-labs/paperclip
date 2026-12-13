@@ -35,8 +35,14 @@ not yet meet the goals because:
 
 - Triggered by the plugin when an agent's instruction or skill revision
   changes.
-- The candidate revision runs on an eval twin **before** it goes live; a
-  `regressed` verdict **blocks** the apply. Explicit override is allowed.
+- **Apply, then auto-rollback** (revised 2026-12-13): plugins only see
+  `agent.updated` after the fact and cannot block an update, so the gate runs
+  on the `agent.updated` event and, on `regressed`, restores the previous
+  revision automatically. Plugins cannot write agent revisions today
+  (capabilities stop at pause/resume/clone), so this needs a new SDK
+  capability to restore a revision; until it exists, the fallback is to pause
+  the agent and notify. The regressed revision serves real work while the gate
+  runs.
 - Both arms, `repeat: 5`, `threshold: 0.8`.
 - Spend cap **$25 per gate run**. Scenarios run in priority order; any not run
   are reported as `not run`, never counted as pass. Each agent's scenarios need
@@ -74,6 +80,15 @@ Evals stay in the agent's own company (realistic context), but:
 - Uses layer 2's acceptance-criteria judge and process checks (no golden, no
   re-execution).
 
+## UI impact
+
+Today's UI (Evals page + agent Evals tab) only knows instruction tests. It
+must split into two layers: **Instruction tests** (current views plus the gate)
+and **Issue evals** (layer 2 and online monitoring). Runs gain a `kind`
+(`instruction` | `issue`) and a trigger (manual | gate | nightly | sample) so
+each result view renders its own report shape. Online scores per agent fit a
+dashboard widget. The agent tab shows the latest result of each layer.
+
 ## Work order
 
 Layer-1 debt and layer 2 proceed in parallel.
@@ -84,7 +99,8 @@ Layer-1 debt:
 2. Fix agents stuck in `verifying` after `agents.clone` (cause unknown,
    `failureCode: unclassified`).
 3. Eval marker, hidden views, eval budget.
-4. Wire the revision-change gate (pre-apply block, $25 cap, priority order).
+4. Wire the revision-change gate (apply then auto-rollback, $25 cap,
+   priority order).
 5. Re-run the Jacto scenarios at repeat 5 / 0.8.
 
 Layer 2: curate real issues per role, synthetic trap issues, worktree replay
