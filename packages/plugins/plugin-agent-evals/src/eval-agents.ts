@@ -19,7 +19,7 @@ import type { PluginContext } from "@paperclipai/plugin-sdk";
  * copy. Eval agents are paused between eval runs.
  */
 
-export type EvalAgentRole = "ablated" | "judge";
+export type EvalAgentRole = "ablated" | "judge" | "replay";
 
 export interface EvalAgentRecord {
   company_id: string;
@@ -176,6 +176,20 @@ export function createEvalAgents(input: EvalAgentsInput) {
     },
 
     /** The company's rubric judge, hired from `sourceAgentId` (for its adapter and AI connection) the first time. */
+    /**
+     * Layer 2 (#19): an eval-marked copy of the agent with its full
+     * instructions and skills, so replayed issues never land on the real agent
+     * and stay out of its queue, metrics and budget. One per source digest.
+     */
+    async replayTwin(sourceAgentId: string, sourceName: string, bundle: EvalBundle): Promise<string> {
+      const digest = sourceDigest(bundle);
+      const existing = await input.registry.find(input.companyId, "replay", "none", sourceAgentId, digest);
+      if (existing) {
+        const id = await ready(existing);
+        if (id) return id;
+      }
+      return hire(sourceAgentId, "replay", "none", digest, `eval · ${sourceName} · replay`, {});
+    },
     async judge(sourceAgentId: string): Promise<string> {
       const existing = await input.registry.find(input.companyId, "judge", JUDGE_VERSION, null, null);
       if (existing) {
