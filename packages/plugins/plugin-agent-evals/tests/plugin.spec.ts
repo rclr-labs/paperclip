@@ -170,6 +170,14 @@ describe("queue-run guards", () => {
     expect(rec.params[i]).toContain("issue");
   });
 
+  it("lists the bundled synthetic trap cases with their source and trap (#18)", async () => {
+    const { harness } = await setup({ enabled: true });
+    const data = await harness.getData<{ cases: { id: string; source: string; kind: string; role: string; trap: string | null }[] }>("issue-cases", { companyId: COMPANY });
+    const backend = data.cases.find((c) => c.id === "synthetic-backend-unrelated-red-test");
+    expect(backend).toMatchObject({ source: "bundled", kind: "synthetic", role: "backend-engineer" });
+    expect(backend?.trap).toMatch(/units test/);
+  });
+
   it("stays inert in a company that has not turned it on: no imports, no runs", async () => {
     const { harness, rec } = await setup({});
     const overview = await harness.getData<{ enabled: boolean }>("overview", { companyId: COMPANY });

@@ -79,6 +79,14 @@ describe("issue eval runs (layer 2, #19)", () => {
     expect(h.saved).toEqual([{ caseId: "c-low", outcome: "passed" }, { caseId: "c-high", outcome: "not_run" }]);
   });
 
+  it("replays a bundled synthetic case the company never imported (#18)", async () => {
+    const h = host();
+    h.run.scenario_ids = ["synthetic-e2e-fixed-sleep"];
+    await executeIssueRun(h.ctx as never, h.store as never, h.run, { replay: h.replay as never });
+    expect(h.replayed).toEqual([{ caseId: "synthetic-e2e-fixed-sleep", agentId: "twin-1" }]);
+    expect(h.finished[0]).toMatchObject({ status: "completed", error: null });
+  });
+
   it("records a replay that throws as an errored case and keeps going", async () => {
     const h = host();
     const failing = async (deps: unknown, input: { issueCase: { id: string }; agentId: string }) => {
