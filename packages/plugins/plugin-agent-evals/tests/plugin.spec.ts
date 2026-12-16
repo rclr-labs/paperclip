@@ -17,7 +17,7 @@ import { createHeartbeatExecutor, createRunWaiter, readWholeRunLog, traceFromRun
 import { loadBundledScenarios } from "../src/scenarios.js";
 import { createStore } from "../src/store.js";
 import { registerAgentEvals } from "../src/worker.js";
-import { runHardChecks } from "@paperclipai/agent-evals-core";
+import { parseIssueCase, runHardChecks } from "@paperclipai/agent-evals-core";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const scenariosDir = path.resolve(here, "../scenarios");
@@ -168,6 +168,40 @@ describe("queue-run guards", () => {
     await expect(harness.performAction("queue-issue-run", { companyId: COMPANY, agentId: AGENT, caseIds: ["c1"], confirmSpend: true })).resolves.toMatchObject({ ok: true });
     const i = rec.executes.findIndex((sql) => sql.includes("INSERT INTO") && sql.includes("eval_runs"));
     expect(rec.params[i]).toContain("issue");
+  });
+
+  it("lists completed real issues to replay, never eval issues (#23)", async () => {
+    const { harness } = await setup({ enabled: true });
+    const issue = (id: string, status: string, originKind?: string) =>
+      ({ id, companyId: COMPANY, identifier: id.toUpperCase(), title: `t-${id}`, description: "d", status, assigneeAgentId: AGENT, projectId: "p1", originKind, completedAt: "2026-12-01T00:00:00Z" }) as never;
+    harness.seed({ issues: [issue("hub-1", "done"), issue("hub-2", "in_progress"), issue("hub-3", "done", "plugin:paperclipai.plugin-agent-evals:eval")] });
+    const data = await harness.getData<{ issues: { id: string; identifier: string }[] }>("closed-issues", { companyId: COMPANY, agentId: AGENT });
+    expect(data.issues.map((i) => i.id)).toEqual(["hub-1"]);
+  });
+
+  it("turns a picked closed issue into a replay case and refuses one without a base commit (#23)", async () => {
+    const off = await setup({});
+    await expect(off.harness.performAction("create-replay-case", { companyId: COMPANY })).rejects.toThrow(/not enabled/);
+    const { harness, rec } = await setup({ enabled: true });
+    harness.seed({ issues: [{ id: "i-42", companyId: COMPANY, identifier: "HUB-42", title: "Add export", description: "Export the spray log as CSV.", status: "done" } as never] });
+    const input = {
+      companyId: COMPANY, issueId: "i-42", role: "backend-engineer", project: "ekos-demo",
+      acceptanceCriteria: ["CSV has one row per reading", " "], requiredArtifacts: ["docs/export.md"], checks: ["npm test"], costCeilingUsd: 4,
+    };
+    const bad = await harness.performAction<{ ok: boolean; issues?: string[] }>("create-replay-case", { ...input, baseCommit: "main" });
+    expect(bad.ok).toBe(false);
+    expect(bad.issues?.join(" ")).toMatch(/base_commit/);
+    const ok = await harness.performAction<{ ok: boolean; caseId?: string }>("create-replay-case", { ...input, baseCommit: "0123abcd" });
+    expect(ok).toMatchObject({ ok: true, caseId: "replay-hub-42" });
+    const i = rec.executes.findIndex((sql) => sql.includes("issue_cases"));
+    const stored = parseIssueCase(String(rec.params[i]![2]));
+    expect(stored).toMatchObject({
+      id: "replay-hub-42", kind: "replay", role: "backend-engineer", source_issue: "HUB-42",
+      repo: { project: "ekos-demo", base_commit: "0123abcd" },
+      issue: { title: "Add export", description: "Export the spray log as CSV." },
+      acceptance_criteria: ["CSV has one row per reading"], required_artifacts: ["docs/export.md"], checks: { commands: ["npm test"] },
+    });
+    expect(stored.expect.cost_ceiling_usd).toBe(4);
   });
 
   it("lists the bundled synthetic trap cases with their source and trap (#18)", async () => {
