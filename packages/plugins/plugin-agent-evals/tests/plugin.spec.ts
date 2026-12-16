@@ -105,6 +105,8 @@ describe("manifest and migrations against the host validators", () => {
     await store.scenarioPriority(COMPANY, AGENT);
     await store.setScenarioPriority(COMPANY, AGENT, ["x", "y"]);
     await store.costPerAttempt(COMPANY, AGENT);
+    await store.listRuns(COMPANY, AGENT, 50, "issue");
+    await store.latestRunPerKind(COMPANY, AGENT);
     await store.gateScenarios(COMPANY, AGENT);
     for (const q of rec.queries) expect(() => validatePluginRuntimeQuery(q, namespace)).not.toThrow();
     for (const e of rec.executes) expect(() => validatePluginRuntimeExecute(e, namespace)).not.toThrow();
@@ -143,6 +145,13 @@ describe("queue-run guards", () => {
     const inserts = rec.params.filter((_, i) => rec.executes[i]!.includes("INSERT INTO") && rec.executes[i]!.includes("eval_runs"));
     expect(inserts[0]).toContain(0.8);
     expect(inserts[1]).not.toContain(1.5);
+  });
+
+  it("lists runs of one kind, and summarizes an agent's latest run of each layer (#23)", async () => {
+    const { harness, rec } = await setup({ enabled: true });
+    await harness.getData("runs", { companyId: COMPANY, agentId: AGENT, kind: "issue" });
+    expect(rec.queries.some((q) => q.includes("eval_runs") && q.includes("kind ="))).toBe(true);
+    await expect(harness.getData("agent-summary", { companyId: COMPANY, agentId: AGENT })).resolves.toEqual({ instruction: null, issue: null });
   });
 
   it("stays inert in a company that has not turned it on: no imports, no runs", async () => {
