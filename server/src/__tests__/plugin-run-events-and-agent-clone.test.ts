@@ -13,6 +13,7 @@ import {
   approvals,
   budgetPolicies,
   companies,
+  companyMemberships,
   companySkills,
   createDb,
   heartbeatRunEvents,
@@ -90,6 +91,7 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
     await db.delete(agentInstructionHeads);
     await db.delete(agentInstructionRevisions);
     await db.delete(companySkills);
+    await db.delete(companyMemberships);
     await db.delete(agents);
     await db.delete(companies);
     await fs.rm(tempHome, { recursive: true, force: true });
@@ -570,5 +572,39 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
 
     expect(result.agent.role).toBe("general");
     expect((result.agent.permissions as Record<string, unknown>)?.canCreateAgents).not.toBe(true);
+  });
+  // The lifecycle verifies a clone's execution config as its responsible user.
+  // Without one it falls back to the company default responsible user, who may
+  // not be in the shared AI connection's audience: verification then fails
+  // forever (HUB eval twins, 36k retries). A plugin names the board user who
+  // asked for the clone, under the same bar as any plugin actorUserId.
+  it("hires the clone on behalf of the board user the plugin names", async () => {
+    const companyId = await seedCompany();
+    const userId = `user-${randomUUID()}`;
+    await db.insert(companyMemberships).values({ companyId, principalType: "user", principalId: userId, status: "active", membershipRole: "owner" });
+    const sourceId = await seedAgent(companyId);
+
+    const result = await hostServices().agents.clone({
+      agentId: sourceId,
+      sourceCompanyId: companyId,
+      targetCompanyId: companyId,
+      responsibleUserId: userId,
+    });
+
+    const [clone] = await db.select().from(agents).where(eq(agents.id, result.agent.id));
+    expect(clone?.lifecycleOperation?.responsibleUserId).toBe(userId);
+  });
+
+  it("refuses a responsible user who is not an active member and creates nothing", async () => {
+    const companyId = await seedCompany();
+    const sourceId = await seedAgent(companyId);
+
+    await expect(hostServices().agents.clone({
+      agentId: sourceId,
+      sourceCompanyId: companyId,
+      targetCompanyId: companyId,
+      responsibleUserId: "user-outsider",
+    })).rejects.toThrow(/not an active human member/);
+    expect(await db.select().from(agents).where(eq(agents.companyId, companyId))).toHaveLength(1);
   });
 });
