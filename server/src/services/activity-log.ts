@@ -29,6 +29,13 @@ const ACTIVITY_ACTION_TO_PLUGIN_EVENT: Readonly<Record<string, PluginEventType>>
   budget_soft_threshold_crossed: "budget.incident.opened",
   budget_hard_threshold_crossed: "budget.incident.opened",
   budget_incident_resolved: "budget.incident.resolved",
+  // Instruction and skill edits change what an agent does; plugins (the eval
+  // gate) see them as agent.updated with payload.sourceAction naming the edit.
+  agent_instructions_file_updated: "agent.updated",
+  agent_instructions_bundle_updated: "agent.updated",
+  agent_instructions_file_deleted: "agent.updated",
+  agent_instructions_path_updated: "agent.updated",
+  agent_skills_synced: "agent.updated",
 };
 
 let _pluginEventBus: PluginEventBus | null = null;
@@ -210,6 +217,7 @@ export async function persistActivity(db: Db, input: LogActivityInput) {
         companyId: input.companyId,
         payload: {
           ...redactedDetails,
+          ...(pluginEventType !== input.action ? { sourceAction: input.action } : {}),
           agentId: input.agentId ?? null,
           runId: input.runId ?? null,
           responsibleUserId,
