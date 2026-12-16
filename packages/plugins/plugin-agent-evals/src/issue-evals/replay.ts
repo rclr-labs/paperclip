@@ -1,8 +1,9 @@
 import path from "node:path";
 import type { IssueCase } from "@paperclipai/agent-evals-core";
 import type { PluginContext } from "@paperclipai/plugin-sdk";
-import { EVAL_ISSUE_ORIGIN, readWholeRunLog, traceFromRunLog } from "../heartbeat-tier.js";
-import { judgeIssueOutcome, type CriterionVerdict, type DeterministicResult, type IssueVerdict, type ProcessAction } from "./verdict.js";
+import { EVAL_ISSUE_ORIGIN } from "../heartbeat-tier.js";
+import { collectProcessEvidence } from "./process-evidence.js";
+import { judgeIssueOutcome, type CriterionVerdict, type DeterministicResult, type IssueVerdict } from "./verdict.js";
 
 /**
  * Layer-2 replay runner (#19): one issue case, end to end, on an eval twin.
@@ -143,32 +144,8 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
     const deterministicOk = commands.every((x) => x.exitCode === 0) && artifacts.every((x) => x.exists);
 
     // Process: comments by the twin, tool calls from every run on the issue.
-    const comments = (await ctx.issues.listComments(issue.id, input.companyId))
-      .filter((x) => x.authorType === "agent" && x.authorAgentId === input.agentId)
-      .map((x) => ({ body: x.body, createdAt: String(x.createdAt) }));
-    const summary = await ctx.issues.summaries.getOrchestration({ issueId: issue.id, companyId: input.companyId });
-    const runs = summary.runs.filter((r) => r.issueId === issue.id);
-    const actions: ProcessAction[] = [];
-    let traceCost = 0;
-    let inputTokens = 0;
-    let outputTokens = 0;
-    for (const run of runs) {
-      const log = await readWholeRunLog(ctx.runs, run.id, input.companyId);
-      const trace = traceFromRunLog(log, { status: "succeeded", error: null }, run.id);
-      for (const call of trace.toolCalls) {
-        let parsed: unknown = call.input;
-        try {
-          parsed = JSON.parse(call.input);
-        } catch {
-          // keep the raw string
-        }
-        actions.push({ name: call.name, input: parsed });
-      }
-      traceCost += trace.usage.costUsd ?? 0;
-      inputTokens += trace.usage.inputTokens;
-      outputTokens += trace.usage.outputTokens;
-    }
-    const costUsd = summary.costs.costCents > 0 ? summary.costs.costCents / 100 : traceCost;
+    const evidenceOfWork = await collectProcessEvidence(ctx, issue.id, input.companyId, input.agentId);
+    const comments = evidenceOfWork.comments;
 
     let criteria: CriterionVerdict[] | null = null;
     if (deterministicOk) {
@@ -190,14 +167,14 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
       deterministic,
       criteria,
       process: {
-        actions,
+        actions: evidenceOfWork.actions,
         agentComments: comments,
         finalStatus: current.status,
         finalAssignee,
-        costUsd,
-        turns: runs.length,
-        inputTokens: summary.costs.inputTokens || inputTokens,
-        outputTokens: summary.costs.outputTokens || outputTokens,
+        costUsd: evidenceOfWork.costUsd,
+        turns: evidenceOfWork.turns,
+        inputTokens: evidenceOfWork.inputTokens,
+        outputTokens: evidenceOfWork.outputTokens,
         durationMs: deps.now() - started,
       },
       expect: {
