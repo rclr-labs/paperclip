@@ -31,7 +31,7 @@ AFK implementation, branch `evals/main` (worktree
 ## Done this session (all pushed to `evals/main`)
 - Deploy + post-deploy: the two "… Copy" eval agents carry
   `metadata.paperclipEval` (set by SQL 2026-12-16).
-- #15 (red `703f3bed9f`, `0601ab8` red, green `f7085401f8`, `0601ab883e`):
+- #15 (red `703f3bed9f` + `1374bd224c`, green `f7085401f8` + `0601ab883e`):
   per-agent scenario priority (migration 004, up/down in the agent panel),
   `not_run` for scenarios the cap skips or cuts, gate ignores `not_run`;
   `threshold_override` per run, gate queues repeat 5 / **threshold 0.8**; queue
