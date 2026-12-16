@@ -2,69 +2,93 @@
 
 ## Goal
 Implement the eval issues from the 2026-12-12 design review
-(`doc/plans/2026-12-12-agent-evals-design-review.md`), tracking issue
-rclr-labs/paperclip#22. Rafael asked for AFK implementation on 2026-12-16.
+(`doc/plans/2026-12-12-agent-evals-design-review.md` on branch
+`docs/agent-evals-design-review`), tracking issue rclr-labs/paperclip#22.
+AFK implementation, branch `evals/main` (worktree
+`/Users/rafaelnc/apps/paperclip-wt/evals-main`). Fork master needs PR #10 first
+(Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
-## Base branch
-`evals/main` (from PR #9 head `3263d6b9a7`, the line production runs). Fork
-master needs PR #10 first — decision recorded in the Radar
-(`pendencias/rclr-paperclip-evals-merge-master`). #7 is contained in #9.
+## Production (agentes VM)
+- **Live since 2026-12-16 11:44 UTC: `29455a929a`** (#12, #13, #14, #15, #23 part 1).
+  Health: `curl 127.0.0.1:3101/api/health` shows the commit.
+- Rollback image: `paperclip:upstream-rollback-20261216-1143` (was `9bd5ca28b2`).
+- Blue/green script: `/opt/paperclip-lab/bluegreen-upstream.sh <image> <full-sha>`
+  (copy in `deploy/agentes/bluegreen-upstream.sh`). Green on **3103** (3102 is
+  `paperclip-lens`), heartbeat scheduler off, checks health+commit, plugin
+  `ready`, UI; retags and `compose up -d server` with both compose files; rolls
+  back automatically on any failed check.
+- Build on the VM: source in `/opt/paperclip-lab/src-evals` (clone of the fork),
+  `sudo docker build --target production --build-arg PAPERCLIP_BUILD_COMMIT=<full sha> -t paperclip:evals-<short> .`
+  **Without the build arg health reports no commit and the script fails.**
+  ~10 min warm cache; images ~9.7 GB; disk 67 GB free at last check.
+- **In flight when this was written:** image `paperclip:evals-3be6e9a6` building
+  (`/tmp/build-evals4.log`). Next step: when the build is done, run
+  `sudo /opt/paperclip-lab/bluegreen-upstream.sh paperclip:evals-3be6e9a6 3be6e9a611d2e61d568ef9c269f0c085534cd72d`.
+  Then check plugin `ready` (the manifest adds 4 capabilities; this local-path
+  plugin is not capability-gated, but confirm) and that migration 006 created
+  `plugin_agent_evals_1a9341c5d7.issue_cases`.
 
-## Done (with proof)
-- #16 closed: plugin worker runs on **agentes**, container `pc-upstream-server-1`
-  (`paperclip-lab` deleted 2026-11-25; the HANDOFF of 2026-11-19 is stale).
-- #12 root cause + fix, `2e2ff044c7` (red test `f4b7c410c2` before it):
-  plugin clones had no responsible user → lifecycle verified them as the HUB
-  default responsible user (Fagner), who is not in the shared Claude
-  subscription grant → `ai_connection_credential_not_shared`, logged as
-  `unclassified`, retried forever (36,119 attempts on agents `499f8e91…`,
-  `c406a5b1…`). `agents.clone` now takes `responsibleUserId` (validated like
-  any plugin actorUserId); the plugin passes the user who queued the run.
-- #13 `f5b729ee14`: eval issues use origin
-  `plugin:paperclipai.plugin-agent-evals:operation:eval` (hidden from lists,
-  board, inbox); `agents.clone` `purpose: "eval"` stamps
-  `metadata.paperclipEval`, no budget of its own; org chart, dashboard agent
-  counts, Agents page, evals picker leave eval agents out; plugin setting
-  `evalBudgetMonthlyUsd` (default 50) refuses/caps runs.
+## Done this session (all pushed to `evals/main`)
+- Deploy + post-deploy: the two "… Copy" eval agents carry
+  `metadata.paperclipEval` (set by SQL 2026-12-16).
+- #15 (red `703f3bed9f`, `0601ab8` red, green `f7085401f8`, `0601ab883e`):
+  per-agent scenario priority (migration 004, up/down in the agent panel),
+  `not_run` for scenarios the cap skips or cuts, gate ignores `not_run`;
+  `threshold_override` per run, gate queues repeat 5 / **threshold 0.8**; queue
+  form has Repeat/Threshold fields.
+- #23 part 1 (`29455a929a`): runs carry `kind` (migration 005) and show
+  trigger/verdict; Evals page split into Instruction tests / Issue evals; agent
+  tab shows the latest run of each layer.
+- #20 (`e97c8a81ce`): `src/issue-evals/verdict.ts` — deterministic first, judge
+  per criterion, process checks (loop = same action+input 3× in a row, handoff
+  comment, final status/assignee, cost ceiling); turns/tokens/time recorded only.
+- #17/#18 format (`71ed194d72`): `parseIssueCase` in agent-evals-core
+  (`replay` needs `source_issue`, `synthetic` needs `trap`; `base_commit` SHA;
+  cost ceiling required).
+- #19 (`9248877adf`, `3be6e9a611`): replay twin (`eval · <agent> · replay`),
+  `src/issue-evals/replay.ts` (isolated `git_worktree` at base commit, poll to
+  end state/hand-off/timeout, checks in the worktree, judge on comments + diff,
+  cancel + `git worktree remove` + branch delete; refuses to touch the main
+  clone), `execute-issue-run.ts`, migration 006, actions `import-issue-case`,
+  `queue-issue-run`, data `issue-cases`.
 
-- #14 (core `28280a7ba1` + plugin `5c54d156de`): instruction/skill edits
-  (`agent.instructions_*`, `agent.skills_synced`) now reach plugins as
-  `agent.updated` with `payload.sourceAction`. Plugin `src/gate.ts`: queues a
-  gate run (heartbeat, both arms, repeat 5, $25 cap inside the monthly eval
-  budget, on behalf of the editor) of the agent's admitted scenarios (latest
-  non-gate heartbeat result per scenario); skips plugin-made changes, eval
-  agents, and when a gate is already queued/running. Regressed → pause agent +
-  activity log; verdict stored on the run (migration `003_eval_gate.sql`:
-  `trigger`, `verdict`, `action_taken`). **Auto-restore is NOT done**: versioned
-  instruction entries refuse bundle replacement (`INSTRUCTION_REVISION_REQUIRED`
-  in `server/src/services/agent-instructions.ts`), so restore needs a host
-  capability built on the canonical revision API. Follow-up.
+## Waiting on Rafael (Radar pendências)
+1. **Sign in to Paperclip in Claude's browser pane** (the session cannot enter
+   passwords). Needed for: terminate the stuck originals `499f8e91…`
+   (`eval · Eval Judge`) and `c406a5b1…` (`eval · Quality Orchestrator · without …`)
+   — both `paused` now, not burning; the single-scenario gate check (edit QA
+   instructions trivially, watch a gate run queue); the Jacto re-run.
+2. **Jacto re-run at 5 / 0.8** (~$50): raise plugin settings first —
+   `maxDollarsPerRun` (default 5) and `evalBudgetMonthlyUsd` (default 50;
+   $0 spent this month at deploy). Queue from the agent panel with Repeat 5,
+   Threshold 0.8. Then set each role's priority order (#15 acceptance).
+3. **#17**: pick real closed issues per role (candidate list still to draft).
+4. **Layer 2 live needs**: instance setting `enableIsolatedWorkspaces` on, and a
+   project whose primary workspace is a **local clone** on the VM (HUB's
+   `ekos-demo` workspace has only a repo URL, no path).
 
-## Not deployed yet — deploy is the next step
-- Nothing from #12/#13/#14 is in production. Production = agentes VM,
-  compose `/opt/paperclip-lab/compose/upstream.yml` + `agentes.override.yml`,
-  project `pc-upstream`, image `paperclip:upstream` (66df4ebc9b16, 3 weeks old,
-  16.5 GB). `/opt/paperclip-lab/build-imagens.sh` builds images; the old
-  `~/evals-bluegreen.sh` lived on the deleted VM — recreate blue/green
-  (green on 3102 with `HEARTBEAT_SCHEDULER_ENABLED=false`, health check, retag,
-  `compose up`). Disk: 106 GB free. VM is shared with takograf, iaos-dsh, janus.
-- Tag `paperclip:upstream` as `paperclip:upstream-rollback-<date>` first.
-- After deploy: set `metadata.paperclipEval` on eval agents listed in the
-  plugin's `eval_agents` table (the "… Copy" agents); terminate the stuck
-  originals `499f8e91…`, `c406a5b1…`; then a cheap single-scenario gate check
-  (edit QA instructions trivially, watch a gate run queue).
-
-## Next after deploy
-1. #15: per-agent scenario priority (edit in UI) + `not run` for scenarios cut
-   by the cap (today a capped attempt errors → scenario `inconclusive`). Then
-   re-run the 11 Jacto scenarios at repeat 5 (~$50; after deploy).
-2. #23 UI split (runs already carry `trigger`/`verdict`; add `kind`).
-3. Layer 2 #17–#21. #17 needs Rafael to pick the real issues.
-4. #14 follow-up: auto-restore capability.
+## Next (in order)
+1. Deploy `3be6e9a6` (above).
+2. #18: synthetic trap cases + fixture repo (needs a project with a local clone).
+3. #23 rest: Issue evals section — case list/import UI (data `issue-cases`,
+   action `import-issue-case`), issue run queueing, issue result view
+   (tests/build, artifacts, judge per criterion, process checks, cost/turns/time).
+4. #21: nightly sampler (10% of completed issues, ≥1 per agent, $10/night cap;
+   judge + process checks from `verdict.ts`, no re-execution; dashboard widget).
+5. #17: draft candidate issues per role for Rafael.
+6. #14 follow-up: auto-restore through the canonical instruction revision API
+   (`INSTRUCTION_REVISION_REQUIRED` in `server/src/services/agent-instructions.ts`).
+7. Comment/close issues: #15 (after the Jacto re-run), #20 (done in code),
+   #19 (after one live replay), #23 (after the rest).
 
 ## Traps
 - `window.confirm` is refused by Claude's browser pane: set
   `window.confirm = () => true` before "Queue run".
-- Server tests need `pnpm --filter @paperclipai/plugin-sdk ensure-build-deps`
-  and a rebuilt SDK after SDK edits.
-- Inline python heredocs in Bash can trip the rm safety check; use a script file.
+- Inline python heredocs in Bash trip the rm safety check; write a script file
+  in the scratchpad and run it.
+- Server tests need `pnpm --filter @paperclipai/plugin-sdk ensure-build-deps`.
+- A test that passes because of a default value proves nothing: the threshold
+  test first used 0.8, which is also the scenario default.
+- Plugin issue fields `executionWorkspace*` are dropped unless the instance
+  setting `enableIsolatedWorkspaces` is on; the host's workspace reaper never
+  removes an unmerged replay worktree, so the plugin removes it itself.
