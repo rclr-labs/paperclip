@@ -42,6 +42,8 @@ export interface PluginAgentCloneInput {
   name?: string;
   instructionsOverride?: PluginAgentCloneInstructionsOverride;
   removeSkills?: string[];
+  /** Board user the clone is hired on behalf of; validated by the host. */
+  responsibleUserId?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -235,7 +237,7 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
       },
       spentMonthlyCents: 0,
       lastHeartbeatAt: null,
-    }, { runnerResolved: true }) as Agent;
+    }, { runnerResolved: true, ...(input.responsibleUserId ? { createdByUserId: input.responsibleUserId, responsibleUserId: input.responsibleUserId } : {}) }) as Agent;
 
     if (instructionFiles) {
       const materialized = await instructions.materializeManagedBundle(created, instructionFiles.files, {

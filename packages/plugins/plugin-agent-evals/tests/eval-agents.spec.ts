@@ -100,6 +100,14 @@ describe("eval agents (ablated twins and the judge)", () => {
     expect(fake.status.get(id)).toBe("paused"); // eval agents stay paused between runs
   });
 
+  it("hires twins and the judge on behalf of the board user who queued the run (#12)", async () => {
+    const fake = fakeAgents({ requiresApproval: false });
+    const evalAgents = createEvalAgents({ ctx: { agents: fake.agents } as never, registry: memoryRegistry(), companyId: COMPANY, responsibleUserId: "user-rafael" });
+    await evalAgents.ablatedTwin(AGENT, "QA Engineer", bundle, scenario);
+    await evalAgents.judge(AGENT);
+    expect(fake.clones.map((c) => c.responsibleUserId)).toEqual(["user-rafael", "user-rafael"]);
+  });
+
   it("hires a new twin when the source agent's instructions change, instead of comparing against a stale copy", async () => {
     const fake = fakeAgents({ requiresApproval: false });
     const evalAgents = createEvalAgents({ ctx: { agents: fake.agents } as never, registry: memoryRegistry(), companyId: COMPANY });

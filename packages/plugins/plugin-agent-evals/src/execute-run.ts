@@ -70,11 +70,11 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
       if (!availability.available) throw new Error(availability.reason);
       const project = await ctx.projects.managed.reconcile(EVALS_PROJECT_KEY, run.company_id);
       if (!project.projectId) throw new Error("could not create the Evals project for eval issues");
-      evalAgents = createEvalAgents({ ctx, registry: store.evalAgents, companyId: run.company_id });
-      const heartbeatScenarios = selected.filter((s) => s.tiers.includes("heartbeat"));
-      const twins = await resolveEvalAgents(evalAgents, run.agent_id, source.name, bundle, heartbeatScenarios);
       // "nightly" (and any non-user requester) leaves the host's own attribution in place.
       const actorUserId = run.requested_by && run.requested_by !== "nightly" ? run.requested_by : undefined;
+      evalAgents = createEvalAgents({ ctx, registry: store.evalAgents, companyId: run.company_id, responsibleUserId: actorUserId });
+      const heartbeatScenarios = selected.filter((s) => s.tiers.includes("heartbeat"));
+      const twins = await resolveEvalAgents(evalAgents, run.agent_id, source.name, bundle, heartbeatScenarios);
       const issueInput = { ctx, waitForIssueRun, companyId: run.company_id, projectId: project.projectId, actorUserId };
       execute = createHeartbeatExecutor({
         ...issueInput,

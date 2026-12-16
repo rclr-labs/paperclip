@@ -64,6 +64,7 @@ interface CloneInput {
   name?: string;
   instructionsOverride?: { entryFile: string; content: string } | { files: Record<string, string>; entryFile?: string };
   removeSkills?: string[];
+  responsibleUserId?: string;
 }
 
 /** Host lifecycle phases in which a paused agent cannot be resumed yet (the host is still preparing or verifying the hire). */
@@ -102,6 +103,12 @@ export interface EvalAgentsInput {
   readonly ctx: Pick<PluginContext, "agents">;
   readonly registry: EvalAgentRegistry;
   readonly companyId: string;
+  /**
+   * Board user who queued the run. Eval agents are hired on their behalf so
+   * the host verifies them against an AI connection that user can use, not
+   * the company default responsible user (#12).
+   */
+  readonly responsibleUserId?: string;
 }
 
 export function createEvalAgents(input: EvalAgentsInput) {
@@ -136,7 +143,8 @@ export function createEvalAgents(input: EvalAgentsInput) {
   }
 
   async function hire(sourceAgentId: string, role: EvalAgentRole, ablation: string, digest: string, name: string, clone: Omit<CloneInput, "sourceCompanyId" | "targetCompanyId" | "name">): Promise<string> {
-    const result = await agents.clone(sourceAgentId, { sourceCompanyId: input.companyId, targetCompanyId: input.companyId, name, ...clone });
+    const result = await agents.clone(sourceAgentId, { sourceCompanyId: input.companyId, targetCompanyId: input.companyId, name, ...clone,
+      ...(input.responsibleUserId ? { responsibleUserId: input.responsibleUserId } : {}) });
     await input.registry.save({ company_id: input.companyId, source_agent_id: sourceAgentId, role, ablation, source_digest: digest, eval_agent_id: result.agent.id, name });
     if (result.requiresApproval) throw new AwaitingApprovalError(name);
     const id = await ready({ company_id: input.companyId, source_agent_id: sourceAgentId, role, ablation, source_digest: digest, eval_agent_id: result.agent.id, name });

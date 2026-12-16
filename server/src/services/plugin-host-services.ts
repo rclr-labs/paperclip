@@ -3118,6 +3118,7 @@ export function buildHostServices(
         const targetCompanyId = ensureCompanyId(params.targetCompanyId);
         await ensurePluginAvailableForCompany(sourceCompanyId);
         await ensurePluginAvailableForCompany(targetCompanyId);
+        if (params.responsibleUserId) await requireActiveHumanMember(targetCompanyId, params.responsibleUserId);
         return agentClones.clone({ ...params, sourceCompanyId, targetCompanyId });
       },
       async managedGet(params) {

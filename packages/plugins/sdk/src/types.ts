@@ -1789,6 +1789,12 @@ export interface PluginAgentsClient {
      * the source agent has; otherwise the clone is refused.
      */
     removeSkills?: string[];
+    /**
+     * Board user the clone is hired on behalf of. The lifecycle verifies the
+     * clone's execution config as this user instead of the company default.
+     * Must be an active, non-viewer member of the target company.
+     */
+    responsibleUserId?: string;
   }): Promise<PluginAgentCloneResult>;
   /** Resolve and reconcile manifest-declared plugin-managed agents by stable key. Requires `agents.managed`. */
   managed: {

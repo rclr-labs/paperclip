@@ -2211,6 +2211,13 @@ export interface WorkerToHostMethods {
       instructionsOverride?: PluginAgentCloneInstructionsOverride;
       /** Desired skills to leave out of the clone, by key or by slug. Each must be one the agent has. */
       removeSkills?: string[];
+      /**
+       * Board user the clone is hired on behalf of: the lifecycle verifies the
+       * clone's execution config (AI connection audience) as this user instead
+       * of the company default. Must be an active, non-viewer member of the
+       * target company.
+       */
+      responsibleUserId?: string;
     },
     result: PluginAgentCloneResult,
   ];
