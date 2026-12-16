@@ -28,6 +28,11 @@ const manifest: PaperclipPluginManifestV1 = {
     "issues.create",
     "issues.update",
     "issue.comments.read",
+    // Layer 2 (#19): find the case's project clone, read the issue's worktree and runs.
+    "projects.read",
+    "project.workspaces.read",
+    "execution.workspaces.read",
+    "issues.orchestration.read",
     "projects.managed",
     "events.subscribe",
     "jobs.schedule",

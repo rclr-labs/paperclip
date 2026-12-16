@@ -64,6 +64,24 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
         [companyId, scenarioId, yaml],
       );
     },
+    async listIssueCases(companyId: string): Promise<{ case_id: string; yaml: string }[]> {
+      return ctx.db.query(`SELECT case_id, yaml FROM ${t("issue_cases")} WHERE company_id = $1 ORDER BY case_id`, [companyId]);
+    },
+    async upsertIssueCase(companyId: string, caseId: string, yaml: string): Promise<void> {
+      await ctx.db.execute(
+        `INSERT INTO ${t("issue_cases")} (company_id, case_id, yaml) VALUES ($1, $2, $3)
+         ON CONFLICT (company_id, case_id) DO UPDATE SET yaml = EXCLUDED.yaml, updated_at = now()`,
+        [companyId, caseId, yaml],
+      );
+    },
+    /** Layer-2 result: outcome (passed | failed | inconclusive | not_run | error) and the verdict as report. */
+    async saveIssueResult(runId: string, caseId: string, outcome: string, report: unknown): Promise<void> {
+      await ctx.db.execute(
+        `INSERT INTO ${t("eval_results")} (run_id, scenario_id, admission, report, attempts) VALUES ($1, $2, $3, $4::jsonb, '[]'::jsonb)
+         ON CONFLICT (run_id, scenario_id) DO UPDATE SET admission = EXCLUDED.admission, report = EXCLUDED.report`,
+        [runId, caseId, outcome, JSON.stringify(report)],
+      );
+    },
     async queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string; threshold_override?: number | null; kind?: string }): Promise<void> {
       await ctx.db.execute(
         `INSERT INTO ${t("eval_runs")} (id, company_id, agent_id, tier, target_company_id, scenario_ids, repeat_override, requested_by, trigger, threshold_override, kind)

@@ -1,6 +1,6 @@
 import { onAgentUpdated } from "./gate.js";
 import { randomUUID } from "node:crypto";
-import { parseScenario, ScenarioParseError } from "@paperclipai/agent-evals-core";
+import { IssueCaseParseError, parseIssueCase, parseScenario, ScenarioParseError } from "@paperclipai/agent-evals-core";
 import { definePlugin, runWorker, type PluginContext } from "@paperclipai/plugin-sdk";
 import { executeRun, type PluginEvalConfig } from "./execute-run.js";
 import { createRunWaiter, heartbeatTierAvailability, type WaitForIssueRun } from "./heartbeat-tier.js";
@@ -125,6 +125,60 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
     const scenarioIds = [...new Set(raw.filter((s): s is string => typeof s === "string" && s.length > 0))];
     await store.setScenarioPriority(companyId, agentId, scenarioIds);
     return { ok: true, scenarioIds };
+  });
+
+  ctx.data.register("issue-cases", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    const cases = [];
+    const invalid = [];
+    for (const row of await store.listIssueCases(companyId)) {
+      try {
+        const c = parseIssueCase(row.yaml, row.case_id);
+        cases.push({ id: c.id, kind: c.kind, role: c.role, title: c.issue.title, sourceIssue: c.source_issue ?? null, trap: c.trap ?? null,
+          project: c.repo.project, baseCommit: c.repo.base_commit, criteria: c.acceptance_criteria.length, costCeilingUsd: c.expect.cost_ceiling_usd });
+      } catch (err) {
+        invalid.push({ caseId: row.case_id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    return { cases, invalid };
+  });
+
+  ctx.actions.register("import-issue-case", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    await requireCompanyEnabled(ctx, companyId);
+    const yaml = requireString(params.yaml, "yaml");
+    try {
+      const issueCase = parseIssueCase(yaml, "imported");
+      await store.upsertIssueCase(companyId, issueCase.id, yaml);
+      return { ok: true, caseId: issueCase.id };
+    } catch (err) {
+      if (err instanceof IssueCaseParseError) return { ok: false, error: err.message, issues: err.issues };
+      throw err;
+    }
+  });
+
+  ctx.actions.register("queue-issue-run", async (params, context) => {
+    const companyId = requireString(params.companyId, "companyId");
+    await requireCompanyEnabled(ctx, companyId);
+    const agentId = requireString(params.agentId, "agentId");
+    const caseIds = Array.isArray(params.caseIds) ? params.caseIds.filter((s): s is string => typeof s === "string") : [];
+    if (caseIds.length === 0) throw new Error("pick at least one issue case");
+    if (params.confirmSpend !== true) {
+      throw new Error("confirm that this run creates eval issues in isolated worktrees and spends from the monthly eval budget");
+    }
+    const agent = await ctx.agents.get(agentId, companyId);
+    if (!agent) throw new Error("agent not found in this company");
+    const id = randomUUID();
+    await store.queueRun({
+      id, company_id: companyId, agent_id: agentId, tier: "heartbeat", target_company_id: companyId,
+      scenario_ids: caseIds, repeat_override: null,
+      requested_by: (context as { actor?: { userId?: string | null } } | undefined)?.actor?.userId ?? null,
+      kind: "issue",
+    });
+    await ctx.activity.log({
+      companyId, message: `Queued issue eval run (${caseIds.length} case(s))`, entityType: "agent", entityId: agentId, metadata: { runId: id },
+    });
+    return { ok: true, runId: id };
   });
 
   ctx.actions.register("import-scenario", async (params) => {

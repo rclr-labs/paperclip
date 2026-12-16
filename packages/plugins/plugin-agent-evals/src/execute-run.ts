@@ -17,6 +17,7 @@ import { createHeartbeatExecutor, heartbeatTierAvailability, type WaitForIssueRu
 import { EVALS_PROJECT_KEY } from "./manifest.js";
 import { heartbeatAgentBundle, loadInstanceAgentBundle } from "./instance-bundle.js";
 import { loadScenarioCatalog } from "./scenarios.js";
+import { executeIssueRun } from "./issue-evals/execute-issue-run.js";
 import { orderByPriority, type EvalRunRow, type EvalStore } from "./store.js";
 
 export interface PluginEvalConfig {
@@ -50,6 +51,8 @@ export const DEFAULT_EVAL_BUDGET_MONTHLY_USD = 50;
 
 /** Execute one claimed run end to end; never throws (failures are recorded on the run). */
 export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIssueRun: WaitForIssueRun, run: EvalRunRow, bundledDir?: string): Promise<void> {
+  // Layer 2 (#19): whole issues replayed in worktrees.
+  if (run.kind === "issue") return executeIssueRun(ctx, store, run, { waitForIssueRun });
   const config = (await ctx.config.get(run.company_id)) as PluginEvalConfig;
   let spent = 0;
   let evalAgents: EvalAgents | undefined;
