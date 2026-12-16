@@ -67,6 +67,7 @@ describe("manifest and migrations against the host validators", () => {
     ["003_eval_gate.sql", 3], // 3 columns
     ["004_scenario_priority.sql", 1], // 1 table
     ["005_run_kind_threshold.sql", 2], // 2 columns
+    ["006_issue_cases.sql", 1], // 1 table
   ])("hard-codes the namespace the host derives and %s passes migration validation", (file, count) => {
     expect(namespace).toBe("plugin_agent_evals_1a9341c5d7");
     const sql = readFileSync(path.resolve(here, "../migrations", file), "utf8");
@@ -107,6 +108,9 @@ describe("manifest and migrations against the host validators", () => {
     await store.costPerAttempt(COMPANY, AGENT);
     await store.listRuns(COMPANY, AGENT, 50, "issue");
     await store.latestRunPerKind(COMPANY, AGENT);
+    await store.listIssueCases(COMPANY);
+    await store.upsertIssueCase(COMPANY, "c", "yaml");
+    await store.saveIssueResult("r", "c", "passed", { outcome: "passed" });
     await store.gateScenarios(COMPANY, AGENT);
     for (const q of rec.queries) expect(() => validatePluginRuntimeQuery(q, namespace)).not.toThrow();
     for (const e of rec.executes) expect(() => validatePluginRuntimeExecute(e, namespace)).not.toThrow();
@@ -152,6 +156,18 @@ describe("queue-run guards", () => {
     await harness.getData("runs", { companyId: COMPANY, agentId: AGENT, kind: "issue" });
     expect(rec.queries.some((q) => q.includes("eval_runs") && q.includes("kind ="))).toBe(true);
     await expect(harness.getData("agent-summary", { companyId: COMPANY, agentId: AGENT })).resolves.toEqual({ instruction: null, issue: null });
+  });
+
+  it("imports issue cases and queues an issue run (kind issue) once the spend is confirmed (#19)", async () => {
+    const { harness, rec } = await setup({ enabled: true });
+    const bad = await harness.performAction<{ ok: boolean; error?: string }>("import-issue-case", { companyId: COMPANY, yaml: "id: x\nkind: replay" });
+    expect(bad.ok).toBe(false);
+    const yaml = "id: c1\nkind: synthetic\nrole: qa\ntrap: t\nrepo: { project: p, base_commit: abcdef1 }\nissue: { title: t, description: d }\nacceptance_criteria: [a]\nexpect: { cost_ceiling_usd: 1 }\n";
+    await expect(harness.performAction("import-issue-case", { companyId: COMPANY, yaml })).resolves.toMatchObject({ ok: true, caseId: "c1" });
+    await expect(harness.performAction("queue-issue-run", { companyId: COMPANY, agentId: AGENT, caseIds: ["c1"] })).rejects.toThrow(/spends/);
+    await expect(harness.performAction("queue-issue-run", { companyId: COMPANY, agentId: AGENT, caseIds: ["c1"], confirmSpend: true })).resolves.toMatchObject({ ok: true });
+    const i = rec.executes.findIndex((sql) => sql.includes("INSERT INTO") && sql.includes("eval_runs"));
+    expect(rec.params[i]).toContain("issue");
   });
 
   it("stays inert in a company that has not turned it on: no imports, no runs", async () => {
