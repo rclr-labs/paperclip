@@ -2,6 +2,7 @@ import { onAgentUpdated } from "./gate.js";
 import { randomUUID } from "node:crypto";
 import { IssueCaseParseError, parseIssueCase, parseScenario, ScenarioParseError } from "@paperclipai/agent-evals-core";
 import { loadIssueCaseCatalog } from "./issue-cases.js";
+import { queueNightlySample } from "./issue-evals/sampler.js";
 import { definePlugin, runWorker, type PluginContext } from "@paperclipai/plugin-sdk";
 import { executeRun, type PluginEvalConfig } from "./execute-run.js";
 import { createRunWaiter, heartbeatTierAvailability, type WaitForIssueRun } from "./heartbeat-tier.js";
@@ -307,7 +308,31 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
         trigger: "nightly",
       });
     }
+    // Online monitoring (#21): a sample of each agent's issues completed in the last 24 h.
+    try {
+      await queueNightlySample(ctx, store, { now: new Date(), rng: Math.random });
+    } catch (err) {
+      ctx.logger.warn("agent-evals: nightly sample not queued", { error: err instanceof Error ? err.message : String(err) });
+    }
     await drainQueue();
+  });
+
+  /** Nightly sample scores per agent, oldest first (dashboard widget, agent tab). */
+  ctx.data.register("sample-scores", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    const agentId = typeof params.agentId === "string" && params.agentId ? params.agentId : undefined;
+    const rows = await store.sampleScores(companyId, agentId);
+    const names = new Map((await ctx.agents.list({ companyId })).map((a) => [a.id, a.name]));
+    const byAgent = new Map<string, { runId: string; at: string; passed: number; judged: number; score: number | null }[]>();
+    for (const r of [...rows].reverse()) {
+      const judged = Number(r.judged);
+      const passed = Number(r.passed);
+      const point = { runId: r.run_id, at: String(r.created_at), passed, judged, score: judged > 0 ? passed / judged : null };
+      byAgent.set(r.agent_id, [...(byAgent.get(r.agent_id) ?? []), point]);
+    }
+    return {
+      agents: [...byAgent].map(([id, history]) => ({ agentId: id, name: names.get(id) ?? id, latest: history.at(-1) ?? null, history })),
+    };
   });
 
   return { store, waitForIssueRun };

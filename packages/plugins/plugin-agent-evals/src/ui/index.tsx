@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { PluginDetailTabProps, PluginPageProps } from "@paperclipai/plugin-sdk/ui";
+import type { PluginDetailTabProps, PluginPageProps, PluginWidgetProps } from "@paperclipai/plugin-sdk/ui";
 import { usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui/hooks";
 import { moveInPriority } from "../priority.js";
 import { JACTO_ROLES } from "../roles.js";
@@ -65,16 +65,81 @@ function runLabel(r: RunRow): string {
 
 function LatestPerLayer({ companyId, agentId }: { companyId: string; agentId: string }) {
   const { data } = usePluginData<{ instruction: RunRow | null; issue: RunRow | null }>("agent-summary", { companyId, agentId });
+  const samples = usePluginData<SampleScores>("sample-scores", { companyId, agentId });
   if (!data) return null;
   const line = (label: string, r: RunRow | null) => (
     <p className="text-sm text-muted-foreground">
       <span className="text-foreground">{label}:</span> {r ? runLabel(r) : "none yet"}
     </p>
   );
+  const latest = samples.data?.agents[0]?.latest ?? null;
   return (
     <div className="flex flex-col gap-1 rounded-md border border-border p-3">
       {line("Latest instruction test", data.instruction)}
       {line("Latest issue eval", data.issue)}
+      <p className="text-sm text-muted-foreground">
+        <span className="text-foreground">Latest nightly sample:</span> {latest ? `${scoreLabel(latest)} · ${new Date(latest.at).toLocaleDateString()}` : "none yet"}
+      </p>
+    </div>
+  );
+}
+
+interface SamplePoint {
+  runId: string;
+  at: string;
+  passed: number;
+  judged: number;
+  score: number | null;
+}
+
+interface SampleScores {
+  agents: { agentId: string; name: string; latest: SamplePoint | null; history: SamplePoint[] }[];
+}
+
+const scoreLabel = (p: SamplePoint) => (p.score === null ? "not scored" : `${pct(p.score)} (${p.passed}/${p.judged})`);
+
+/** Last 14 nightly scores as a row of bars: height = score, empty = not scored. */
+function ScoreBars({ history }: { history: SamplePoint[] }) {
+  return (
+    <span className="inline-flex h-4 items-end gap-px" aria-label="Nightly sample scores, oldest to newest">
+      {history.slice(-14).map((p) => (
+        <span
+          key={p.runId}
+          title={`${new Date(p.at).toLocaleDateString()}: ${scoreLabel(p)}`}
+          className={p.score === null ? "h-px w-1.5 bg-border" : "w-1.5 bg-primary"}
+          style={p.score === null ? undefined : { height: `${Math.max(1, Math.round(p.score * 16))}px` }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function SampleScoresTable({ companyId }: { companyId: string }) {
+  const { data, loading, error } = usePluginData<SampleScores>("sample-scores", { companyId });
+  if (loading) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  if (error) return <p className="text-sm text-destructive">{error.message}</p>;
+  if (!data || data.agents.length === 0) return <p className="text-sm text-muted-foreground">No nightly samples yet. Each night, 10% of the issues every agent completed (at least one) are judged on their acceptance criteria and process; $10 per night at most.</p>;
+  return (
+    <ul className="flex flex-col gap-1">
+      {data.agents.map((a) => (
+        <li key={a.agentId} className="flex items-center justify-between gap-3 text-sm text-foreground">
+          <span>{a.name}</span>
+          <span className="flex items-center gap-3 text-muted-foreground">
+            <ScoreBars history={a.history} />
+            {a.latest ? scoreLabel(a.latest) : "—"}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function SampleScoresWidget({ context }: PluginWidgetProps) {
+  if (!context.companyId) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-muted-foreground">Share of sampled completed issues that met their acceptance criteria and process checks, per agent, by night.</p>
+      <SampleScoresTable companyId={context.companyId} />
     </div>
   );
 }
@@ -336,6 +401,9 @@ export function EvalsPage({ context }: PluginPageProps) {
 
       <h2 className="text-base font-semibold text-foreground">Issue evals</h2>
       <IssueEvals companyId={companyId} agentId={agentId || undefined} />
+      <Section title="Nightly samples of real completed issues">
+        <SampleScoresTable companyId={companyId} />
+      </Section>
     </div>
   );
 }

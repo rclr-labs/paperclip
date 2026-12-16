@@ -44,6 +44,7 @@ const manifest: PaperclipPluginManifestV1 = {
     "activity.log.write",
     "ui.page.register",
     "ui.detailTab.register",
+    "ui.dashboardWidget.register",
   ],
   entrypoints: {
     worker: "./dist/worker.js",
@@ -64,7 +65,7 @@ const manifest: PaperclipPluginManifestV1 = {
     {
       jobKey: JOB_NIGHTLY,
       displayName: "Nightly eval regression",
-      description: "Re-queues the most recent eval run of every agent so instruction regressions show up the next morning. Reports only; never blocks anything.",
+      description: "Re-queues the most recent headless eval run of every agent, and scores a sample of the real issues each agent completed in the last 24 hours (10%, at least one per agent, $10 per night). Reports only; never blocks anything.",
       schedule: "0 3 * * *",
     },
   ],
@@ -105,6 +106,12 @@ const manifest: PaperclipPluginManifestV1 = {
         description: "Cap on all eval spend in this company per UTC month, separate from agent budgets. Eval agents get no budget of their own. A run stops at whatever is left.",
         default: 50,
       },
+      issueCostCeilingUsd: {
+        type: "number",
+        title: "Cost ceiling per issue (USD)",
+        description: "Nightly samples fail a completed issue whose agent cost was above this (process check).",
+        default: 10,
+      },
     },
   },
   projects: [
@@ -119,6 +126,7 @@ const manifest: PaperclipPluginManifestV1 = {
     slots: [
       { type: "page", id: "evals-page", displayName: "Evals", exportName: "EvalsPage", routePath: "evals" },
       { type: "detailTab", id: "agent-evals-tab", displayName: "Evals", exportName: "AgentEvalsTab", entityTypes: ["agent"] },
+      { type: "dashboardWidget", id: "sample-scores-widget", displayName: "Agent quality (nightly samples)", exportName: "SampleScoresWidget" },
     ],
   },
 };

@@ -167,6 +167,31 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
       );
     },
     /** Eval spend recorded on this company's runs since the start of the current UTC month (#13). */
+    /** Eval spend of nightly sample runs created since `since` (the $10/night cap, #21). */
+    async sampleSpentSince(companyId: string, since: Date): Promise<number> {
+      const rows = await ctx.db.query<{ spent: string | number | null }>(
+        `SELECT coalesce(sum(spent_usd), 0) AS spent FROM ${t("eval_runs")} WHERE company_id = $1 AND trigger = 'sample' AND created_at >= $2`,
+        [companyId, since.toISOString()],
+      );
+      return Number(rows[0]?.spent ?? 0);
+    },
+    /**
+     * Completed sample runs, newest first (last 90 days, at most 500): passed
+     * and judged (passed + failed) issues per run. not_run, error and
+     * inconclusive results carry no score.
+     */
+    async sampleScores(companyId: string, agentId?: string): Promise<{ run_id: string; agent_id: string; created_at: string; passed: number | string; judged: number | string }[]> {
+      return ctx.db.query(
+        `SELECT r.id AS run_id, r.agent_id, r.created_at,
+                count(*) FILTER (WHERE res.admission = 'passed') AS passed,
+                count(*) FILTER (WHERE res.admission IN ('passed', 'failed')) AS judged
+         FROM ${t("eval_runs")} r LEFT JOIN ${t("eval_results")} res ON res.run_id = r.id
+         WHERE r.company_id = $1 AND r.trigger = 'sample' AND r.status = 'completed' AND r.created_at >= now() - interval '90 days'
+           AND ($2::uuid IS NULL OR r.agent_id = $2::uuid)
+         GROUP BY r.id, r.agent_id, r.created_at ORDER BY r.created_at DESC LIMIT 500`,
+        [companyId, agentId ?? null],
+      );
+    },
     async spentThisMonth(companyId: string): Promise<number> {
       const rows = await ctx.db.query<{ spent: string | number | null }>(
         `SELECT coalesce(sum(spent_usd), 0) AS spent FROM ${t("eval_runs")}

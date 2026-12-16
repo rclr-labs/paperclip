@@ -116,7 +116,7 @@ export async function executeIssueRun(ctx: PluginContext, store: IssueRunStore, 
 }
 
 /** The company's Eval Judge grades each acceptance criterion on the evidence (no API key). */
-async function buildCriteriaJudge(
+export async function buildCriteriaJudge(
   ctx: PluginContext,
   run: EvalRunRow,
   evalAgents: ReturnType<typeof createEvalAgents>,
