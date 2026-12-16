@@ -14,6 +14,9 @@ function requireString(value: unknown, name: string): string {
   return value.trim();
 }
 
+/** Issues this plugin created (eval issues, judge issues). */
+const PLUGIN_ORIGIN_PREFIX = "plugin:paperclipai.plugin-agent-evals";
+
 export const NOT_ENABLED_MESSAGE =
   "Agent Evals is not enabled in this company: turn on \"Enable in this company\" in the plugin settings for this company first";
 
@@ -139,6 +142,52 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
       checks: c.checks.commands.length, costCeilingUsd: c.expect.cost_ceiling_usd,
     }));
     return { cases, invalid: catalog.invalid };
+  });
+
+  /** Completed real issues to curate into replay cases (#17, #23); eval issues never qualify. */
+  ctx.data.register("closed-issues", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    const agentId = typeof params.agentId === "string" && params.agentId ? params.agentId : undefined;
+    const issues = await ctx.issues.list({ companyId, status: "done", ...(agentId ? { assigneeAgentId: agentId } : {}), limit: 100 });
+    return {
+      issues: issues
+        .filter((i) => !String(i.originKind ?? "").startsWith(PLUGIN_ORIGIN_PREFIX))
+        .map((i) => ({
+          id: i.id, identifier: i.identifier ?? null, title: i.title, description: i.description ?? "",
+          projectId: i.projectId ?? null, assigneeAgentId: i.assigneeAgentId ?? null, completedAt: i.completedAt ?? null,
+        })),
+    };
+  });
+
+  ctx.actions.register("create-replay-case", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    await requireCompanyEnabled(ctx, companyId);
+    const issue = await ctx.issues.get(requireString(params.issueId, "issueId"), companyId);
+    if (!issue) throw new Error("issue not found in this company");
+    const strings = (v: unknown) => (Array.isArray(v) ? v : []).filter((s): s is string => typeof s === "string").map((s) => s.trim()).filter(Boolean);
+    const source = issue.identifier ?? issue.id;
+    const draft = {
+      id: `replay-${source.toLowerCase().replace(/[^a-z0-9._-]+/g, "-")}`,
+      kind: "replay",
+      role: typeof params.role === "string" ? params.role.trim() : "",
+      source_issue: source,
+      repo: { project: typeof params.project === "string" ? params.project.trim() : "", base_commit: typeof params.baseCommit === "string" ? params.baseCommit.trim() : "" },
+      issue: { title: issue.title, description: issue.description?.trim() || issue.title },
+      acceptance_criteria: strings(params.acceptanceCriteria),
+      required_artifacts: strings(params.requiredArtifacts),
+      checks: { commands: strings(params.checks) },
+      expect: { cost_ceiling_usd: typeof params.costCeilingUsd === "number" ? params.costCeilingUsd : 0 },
+    };
+    // JSON is YAML: stored and parsed like an imported case.
+    const yaml = JSON.stringify(draft, null, 2);
+    try {
+      const issueCase = parseIssueCase(yaml, draft.id);
+      await store.upsertIssueCase(companyId, issueCase.id, yaml);
+      return { ok: true, caseId: issueCase.id };
+    } catch (err) {
+      if (err instanceof IssueCaseParseError) return { ok: false, error: err.message, issues: err.issues };
+      throw err;
+    }
   });
 
   ctx.actions.register("import-issue-case", async (params) => {

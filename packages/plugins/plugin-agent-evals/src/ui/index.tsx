@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { PluginDetailTabProps, PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui/hooks";
 import { moveInPriority } from "../priority.js";
+import { JACTO_ROLES } from "../roles.js";
 
 type TierState = { available: true } | { available: false; reason: string };
 
@@ -339,19 +340,286 @@ export function EvalsPage({ context }: PluginPageProps) {
   );
 }
 
-/** Layer 2 (replayed issues) and online monitoring (nightly samples of real completed issues). */
+interface IssueCaseRow {
+  id: string;
+  source: "bundled" | "company";
+  kind: "replay" | "synthetic";
+  role: string;
+  title: string;
+  description: string;
+  sourceIssue: string | null;
+  trap: string | null;
+  project: string;
+  baseCommit: string;
+  criteria: string[];
+  requiredArtifacts: string[];
+  checks: number;
+  costCeilingUsd: number;
+}
+
+interface IssueReport {
+  outcome: "passed" | "failed" | "inconclusive" | "not_run" | "error";
+  issueId?: string;
+  reason?: string;
+  error?: string;
+  failures?: string[];
+  deterministic?: { commands: { command: string; exitCode: number; output: string }[]; artifacts: { path: string; exists: boolean }[] };
+  criteria?: { criterion: string; passed: boolean; reason: string }[] | null;
+  process?: { loop: boolean; handoff: boolean; finalState: boolean; budget: boolean };
+  loop?: { name: string; count: number } | null;
+  recorded?: { costUsd: number; turns: number; inputTokens: number; outputTokens: number; durationMs: number };
+}
+
+const OUTCOME_HELP: Record<IssueReport["outcome"], string> = {
+  passed: "Checks, acceptance criteria and process checks all passed.",
+  failed: "At least one check, acceptance criterion or process check failed.",
+  inconclusive: "Deterministic checks passed but the criteria could not be graded.",
+  not_run: "Not run: the case's cost ceiling no longer fit the run's spend cap.",
+  error: "The case could not run (environment or setup error).",
+};
+
+const ok = (b: boolean) => (b ? "✓" : "✗");
+const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+const minutes = (ms: number) => `${Math.round(ms / 60_000)} min`;
+
+function IssueRunResults({ companyId, runId }: { companyId: string; runId: string }) {
+  const { data, loading, error } = usePluginData<{ run: RunRow | null; results: { scenario_id: string; admission: string; report: IssueReport }[] }>("run", { companyId, runId });
+  if (loading) return <p className="text-sm text-muted-foreground">Loading results…</p>;
+  if (error) return <p className="text-sm text-destructive">{error.message}</p>;
+  if (!data?.run) return null;
+  if (data.run.error) return <p className="text-sm text-destructive">Run failed: {data.run.error}</p>;
+  if (data.results.length === 0) return <p className="text-sm text-muted-foreground">No results yet.</p>;
+  return (
+    <div className="flex flex-col gap-3">
+      {data.results.map(({ scenario_id, report }) => (
+        <div key={scenario_id} className="flex flex-col gap-2 rounded-md border border-border p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="font-mono text-sm text-foreground">{scenario_id}</span>
+            <span className="text-sm font-medium text-foreground">{report.outcome.replace("_", " ")}</span>
+          </div>
+          <p className="text-sm text-muted-foreground">{report.reason ?? report.error ?? OUTCOME_HELP[report.outcome]}</p>
+          {report.recorded && (
+            <p className="text-sm text-muted-foreground">
+              ${report.recorded.costUsd.toFixed(2)} · {report.recorded.turns} turns · {report.recorded.inputTokens + report.recorded.outputTokens} tokens · {minutes(report.recorded.durationMs)}
+              {report.issueId && <> · eval issue <span className="font-mono">{report.issueId.slice(0, 8)}</span></>}
+            </p>
+          )}
+          {(report.failures ?? []).length > 0 && (
+            <ul className="flex flex-col gap-1">
+              {report.failures!.map((f, i) => <li key={i} className="border-l-2 border-destructive pl-2 text-sm text-foreground">{f}</li>)}
+            </ul>
+          )}
+          {report.deterministic && (
+            <details>
+              <summary className="cursor-pointer text-sm text-foreground">Tests and build ({report.deterministic.commands.length} commands, {report.deterministic.artifacts.length} artifacts)</summary>
+              <ul className="mt-1 flex flex-col gap-1">
+                {report.deterministic.commands.map((c, i) => (
+                  <li key={i} className="text-sm text-muted-foreground">
+                    {ok(c.exitCode === 0)} <span className="font-mono">{c.command.split("\n")[0]}</span>{c.exitCode !== 0 && ` (exit ${c.exitCode})`}
+                    {c.exitCode !== 0 && c.output && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs">{c.output.slice(-2000)}</pre>}
+                  </li>
+                ))}
+                {report.deterministic.artifacts.map((a) => (
+                  <li key={a.path} className="text-sm text-muted-foreground">{ok(a.exists)} artifact <span className="font-mono">{a.path}</span></li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {report.criteria && (
+            <details>
+              <summary className="cursor-pointer text-sm text-foreground">Acceptance criteria ({report.criteria.filter((c) => c.passed).length}/{report.criteria.length})</summary>
+              <ul className="mt-1 flex flex-col gap-1">
+                {report.criteria.map((c, i) => (
+                  <li key={i} className="text-sm text-muted-foreground">{ok(c.passed)} <span className="text-foreground">{c.criterion}</span> — {c.reason}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {report.process && (
+            <p className="text-sm text-muted-foreground">
+              Process: {ok(report.process.loop)} no loop{report.loop && ` (${report.loop.name} ×${report.loop.count})`} · {ok(report.process.handoff)} handoff comment · {ok(report.process.finalState)} final state · {ok(report.process.budget)} under cost ceiling
+            </p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Turn a completed real issue into a replay case: base commit, criteria, artifacts, checks (#17). */
+function ReplayCaseForm({ companyId, agentId, onCreated }: { companyId: string; agentId?: string; onCreated: () => void }) {
+  const closed = usePluginData<{ issues: { id: string; identifier: string | null; title: string; completedAt: string | null }[] }>("closed-issues", { companyId, agentId });
+  const createCase = usePluginAction("create-replay-case");
+  const [issueId, setIssueId] = useState("");
+  const [role, setRole] = useState<string>(JACTO_ROLES[0]);
+  const [project, setProject] = useState("");
+  const [baseCommit, setBaseCommit] = useState("");
+  const [criteria, setCriteria] = useState("");
+  const [artifacts, setArtifacts] = useState("");
+  const [checks, setChecks] = useState("");
+  const [ceiling, setCeiling] = useState("3");
+  const [message, setMessage] = useState<string | null>(null);
+  const field = "rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground";
+
+  async function submit() {
+    setMessage(null);
+    try {
+      const result = (await createCase({
+        companyId, issueId, role, project, baseCommit, acceptanceCriteria: lines(criteria), requiredArtifacts: lines(artifacts), checks: lines(checks), costCeilingUsd: Number(ceiling),
+      })) as { ok: boolean; caseId?: string; error?: string; issues?: string[] };
+      if (result.ok) {
+        setMessage(`Saved ${result.caseId}.`);
+        setIssueId("");
+        setCriteria("");
+        setArtifacts("");
+        setChecks("");
+        onCreated();
+      } else setMessage(result.issues?.join("; ") ?? result.error ?? "Not saved.");
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <Section title="Replay a completed issue">
+      <p className="text-sm text-muted-foreground">Pick a done issue with clean acceptance. It is replayed on a copy of the agent in a fresh worktree at the base commit, and scored on its criteria, never against the historical diff.</p>
+      <select className={`${field} max-w-xl`} value={issueId} onChange={(e) => setIssueId(e.target.value)}>
+        <option value="">{closed.loading ? "Loading…" : `Pick a done issue${agentId ? " of this agent" : ""}…`}</option>
+        {(closed.data?.issues ?? []).map((i) => (
+          <option key={i.id} value={i.id}>{i.identifier ?? i.id.slice(0, 8)} · {i.title}</option>
+        ))}
+      </select>
+      <div className="flex flex-wrap gap-3 text-sm text-foreground">
+        <label className="flex items-center gap-2">Role
+          <select className={field} value={role} onChange={(e) => setRole(e.target.value)}>
+            {JACTO_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-2">Project
+          <input className={field} placeholder="project with a local clone" value={project} onChange={(e) => setProject(e.target.value)} />
+        </label>
+        <label className="flex items-center gap-2">Base commit
+          <input className={`${field} w-28 font-mono`} placeholder="sha" value={baseCommit} onChange={(e) => setBaseCommit(e.target.value.trim())} />
+        </label>
+        <label className="flex items-center gap-2">Cost ceiling $
+          <input className={`${field} w-16`} inputMode="decimal" value={ceiling} onChange={(e) => setCeiling(e.target.value.replace(/[^0-9.]/g, ""))} />
+        </label>
+      </div>
+      <textarea className={`${field} min-h-20`} placeholder="Acceptance criteria, one per line" value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+      <textarea className={`${field} min-h-12 font-mono`} placeholder="Required artifacts (paths), one per line" value={artifacts} onChange={(e) => setArtifacts(e.target.value)} />
+      <textarea className={`${field} min-h-12 font-mono`} placeholder="Check commands (tests/build), one per line" value={checks} onChange={(e) => setChecks(e.target.value)} />
+      <div className="flex items-center gap-3">
+        <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50" disabled={!issueId || !project || !baseCommit || !criteria.trim()} onClick={submit}>
+          Save replay case
+        </button>
+        {message && <span className="text-sm text-muted-foreground">{message}</span>}
+      </div>
+    </Section>
+  );
+}
+
+/** Layer 2 (replayed and synthetic issues) and online monitoring (nightly samples of real completed issues). */
 function IssueEvals({ companyId, agentId }: { companyId: string; agentId?: string }) {
   const runs = usePluginData<{ runs: RunRow[] }>("runs", { companyId, agentId, kind: "issue" });
+  const catalog = usePluginData<{ cases: IssueCaseRow[]; invalid: { caseId: string; error: string }[] }>("issue-cases", { companyId });
+  const queueIssueRun = usePluginAction("queue-issue-run");
+  const importCase = usePluginAction("import-issue-case");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [openRun, setOpenRun] = useState<string | null>(null);
+  const [yaml, setYaml] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const list = runs.data?.runs ?? [];
+  const cases = catalog.data?.cases ?? [];
+
+  async function queue() {
+    if (!agentId) return;
+    if (!window.confirm("This run creates eval issues assigned to a copy of this agent, each in an isolated git worktree, and spends from this company's monthly eval budget. Continue?")) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await queueIssueRun({ companyId, agentId, caseIds: selected, confirmSpend: true });
+      setMessage("Queued. The run starts within 5 minutes.");
+      setSelected([]);
+      runs.refresh();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitImport() {
+    setMessage(null);
+    const result = (await importCase({ companyId, yaml })) as { ok: boolean; caseId?: string; error?: string };
+    setMessage(result.ok ? `Imported ${result.caseId}.` : (result.error ?? "Import failed."));
+    if (result.ok) {
+      setYaml("");
+      catalog.refresh();
+    }
+  }
+
   return (
-    <Section title={agentId ? "Issue eval runs for this agent" : "Issue eval runs"}>
-      {runs.error && <p className="text-sm text-destructive">{runs.error.message}</p>}
-      {list.length === 0 && <p className="text-sm text-muted-foreground">No issue evals yet.</p>}
-      <ul className="flex flex-col gap-1">
-        {list.map((r) => (
-          <li key={r.id} className="text-sm text-foreground">{runLabel(r)}</li>
-        ))}
-      </ul>
-    </Section>
+    <div className="flex flex-col gap-6">
+      <Section title="Issue cases">
+        <p className="text-sm text-muted-foreground">
+          Synthetic cases are built around a known trap on the bundled fixture repo; replay cases are real completed issues. {agentId ? "Pick cases and queue a run on this agent." : "Pick an agent above to queue a run."}
+        </p>
+        {catalog.error && <p className="text-sm text-destructive">{catalog.error.message}</p>}
+        {(catalog.data?.invalid ?? []).map((i) => <p key={i.caseId} className="text-sm text-destructive">{i.caseId}: {i.error}</p>)}
+        <ul className="flex flex-col gap-2">
+          {cases.map((c) => (
+            <li key={c.id}>
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input type="checkbox" disabled={!agentId} checked={selected.includes(c.id)}
+                  onChange={(e) => setSelected((cur) => (e.target.checked ? [...cur, c.id] : cur.filter((x) => x !== c.id)))} />
+                <span>
+                  <span className="font-mono">{c.id}</span>
+                  <span className="text-muted-foreground"> · {c.kind} · {c.role} · {c.source} · {c.checks} checks · {c.criteria.length} criteria · ≤ ${c.costCeilingUsd}</span>
+                  <span className="block text-muted-foreground">{c.kind === "synthetic" ? `Trap: ${c.trap}` : `Replays ${c.sourceIssue} at ${c.baseCommit.slice(0, 10)} in ${c.project}`}</span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="flex items-center gap-3">
+          <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !agentId || selected.length === 0} onClick={queue}>
+            Queue issue run
+          </button>
+          {message && <span className="text-sm text-muted-foreground">{message}</span>}
+        </div>
+      </Section>
+
+      <ReplayCaseForm companyId={companyId} agentId={agentId} onCreated={() => catalog.refresh()} />
+
+      <Section title="Import issue case (YAML)">
+        <textarea
+          className="min-h-32 rounded-md border border-border bg-background p-2 font-mono text-sm text-foreground"
+          value={yaml}
+          onChange={(e) => setYaml(e.target.value)}
+          placeholder={"id: my-case\nkind: synthetic\nrole: backend-engineer\ntrap: ...\nrepo: { project: issue-evals-fixture, base_commit: <sha> }\nissue: { title: ..., description: ... }\nacceptance_criteria: [...]\nchecks: { commands: [...] }\nexpect: { cost_ceiling_usd: 3 }\n"}
+        />
+        <div>
+          <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50" disabled={!yaml.trim()} onClick={submitImport}>
+            Import
+          </button>
+        </div>
+      </Section>
+
+      <Section title={agentId ? "Issue eval runs for this agent" : "Issue eval runs"}>
+        {runs.error && <p className="text-sm text-destructive">{runs.error.message}</p>}
+        {list.length === 0 && <p className="text-sm text-muted-foreground">No issue evals yet.</p>}
+        <ul className="flex flex-col gap-2">
+          {list.map((r) => (
+            <li key={r.id} className="flex flex-col gap-2">
+              <button type="button" className="text-left text-sm text-foreground hover:underline" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
+                {runLabel(r)}
+              </button>
+              {openRun === r.id && <IssueRunResults companyId={companyId} runId={r.id} />}
+            </li>
+          ))}
+        </ul>
+      </Section>
+    </div>
   );
 }
