@@ -9,9 +9,9 @@ AFK implementation, branch `evals/main` (worktree
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
 ## Production (agentes VM)
-- **Live since 2026-12-16 12:18 UTC: `44427d7540`** (#12–#15, #19 wiring, #20, #23 part 1).
+- **Live since 2026-12-16 13:10 UTC: `a7edd34fd0`** (adds #18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
   Health: `curl 127.0.0.1:3101/api/health` shows the commit.
-- Rollback images: `paperclip:upstream-rollback-20261216-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
+- Rollback images: `paperclip:upstream-rollback-20261216-1309` (`44427d7540`), `…-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
 - Blue/green script: `/opt/paperclip-lab/bluegreen-upstream.sh <image> <full-sha>`
   (copy in `deploy/agentes/bluegreen-upstream.sh`). Green on **3103** (3102 is
   `paperclip-lens`), heartbeat scheduler off, checks health+commit, plugin
@@ -47,6 +47,35 @@ AFK implementation, branch `evals/main` (worktree
   clone), `execute-issue-run.ts`, migration 006, actions `import-issue-case`,
   `queue-issue-run`, data `issue-cases`.
 
+## Done in session 2 (2026-12-16, pushed to `evals/main`)
+- #18 (red `c9e8b37da0`, `286dec11b6`; green `849748200a`): fixture repo
+  `fixtures/issue-fixture/base` built deterministically by
+  `scripts/build-issue-fixture.mjs <dir>` → SHA **`270ba69e5bdd7a5850e293ef15cc1c83c06c9ced`**;
+  11 synthetic cases `issue-cases/synthetic/<role>.yaml` (one per Jacto role, project
+  `issue-evals-fixture`). Each case's checks fail at base, pass with
+  `fixtures/issue-fixture/solutions/<id>` and reject `trapped/<id>`
+  (`tests/synthetic-cases.spec.ts`). Bundled cases load like scenarios; company
+  cases override by id (`src/issue-cases.ts`). Changing the base changes the SHA:
+  regenerate cases (scratchpad generators `gen-base.mjs`/`gen-cases.mjs` are gone —
+  the SHA is literal in some guards, grep it).
+- #23 rest (red `a31b868f58`; green `450cbedff7`): Issue evals section — case list
+  (bundled + company), YAML import, "Replay a completed issue" form (data
+  `closed-issues`, action `create-replay-case`), queue issue run, results view
+  (outcome, cost/turns/tokens/time, checks, artifacts, criteria, process checks).
+- `661a149aa1`: process evidence extracted to `src/issue-evals/process-evidence.ts`.
+- #21 (red `0e9a7b9b58`, `ac51a3d601`; green `362d1d8a7b`): nightly sampler
+  `src/issue-evals/sampler.ts` — 10% (≥1) of each agent's issues done in the last
+  24 h, eval/plugin/unassigned excluded; judge on comments + final status, process
+  checks, no re-execution; $10/night cap and monthly budget; overflow = `not_run`.
+  Dashboard widget "Agent quality (nightly samples)" + section on the Evals page.
+  Config `issueCostCeilingUsd` (default 10). Limitation: the judge sees comments,
+  not the diff.
+- #17: candidates in `doc/plans/2026-12-16-evals-replay-candidates.md`
+  (`a7edd34fd0`); Radar `pendencias/rclr-paperclip-evals-replay-candidates`.
+- #14 follow-up: not built — needs a boundary decision, Radar
+  `pendencias/rclr-paperclip-evals-auto-restore` (host only lets a plugin reset
+  agents it manages). Also: the gate does not record the pre-change revision id yet.
+
 ## Waiting on Rafael (Radar pendências)
 1. **Sign in to Paperclip in Claude's browser pane** (the session cannot enter
    passwords). Needed for: terminate the stuck originals `499f8e91…`
@@ -57,25 +86,27 @@ AFK implementation, branch `evals/main` (worktree
    `maxDollarsPerRun` (default 5) and `evalBudgetMonthlyUsd` (default 50;
    $0 spent this month at deploy). Queue from the agent panel with Repeat 5,
    Threshold 0.8. Then set each role's priority order (#15 acceptance).
-3. **#17**: pick real closed issues per role (candidate list still to draft).
+3. **#17**: pick replay issues from the candidate doc (Radar `rclr-paperclip-evals-replay-candidates`).
 4. **Layer 2 live needs**: instance setting `enableIsolatedWorkspaces` on, and a
-   project whose primary workspace is a **local clone** on the VM (HUB's
-   `ekos-demo` workspace has only a repo URL, no path).
+   HUB project **`issue-evals-fixture`** whose primary workspace path is
+   `/paperclip/fixtures/issue-evals-fixture` (fixture repo, built in the container
+   after deploy). Real replays also need a local `ekos-demo` clone under `/paperclip/`.
+5. **Budget**: the nightly sampler and the Jacto re-run share `evalBudgetMonthlyUsd`
+   (default $50) — raise it with both in mind.
+6. **#14 auto-restore** decision (Radar `rclr-paperclip-evals-auto-restore`).
 
 ## Next (in order)
-1. #18: synthetic trap cases + fixture repo (needs a project with a local clone).
-3. #23 rest: Issue evals section — case list/import UI (data `issue-cases`,
-   action `import-issue-case`), issue run queueing, issue result view
-   (tests/build, artifacts, judge per criterion, process checks, cost/turns/time).
-4. #21: nightly sampler (10% of completed issues, ≥1 per agent, $10/night cap;
-   judge + process checks from `verdict.ts`, no re-execution; dashboard widget).
-5. #17: draft candidate issues per role for Rafael.
-6. #14 follow-up: auto-restore through the canonical instruction revision API
-   (`INSTRUCTION_REVISION_REQUIRED` in `server/src/services/agent-instructions.ts`).
-7. Comment/close issues: #15 (after the Jacto re-run), #20 (done in code),
-   #19 (after one live replay), #23 (after the rest).
+1. After Rafael signs in: create project `issue-evals-fixture`, turn on
+   `enableIsolatedWorkspaces`, queue one synthetic issue run per role from the
+   Evals page; then close #18/#19/#23 with the evidence.
+2. Jacto re-run at 5/0.8 (#15), then close #15.
+3. #17: turn the picked issues into replay cases (form on the Evals page).
+4. #14: implement whatever the auto-restore decision says (record the gate's
+   pre-change revision id first; restores must not re-queue the gate).
 
 ## Traps
+- The server runs as uid `node`: build the fixture with `docker exec -u node pc-upstream-server-1 node /app/packages/plugins/plugin-agent-evals/scripts/build-issue-fixture.mjs /paperclip/fixtures/issue-evals-fixture` (as root, git worktree adds fail).
+- Rebuild the fixture with `scripts/build-issue-fixture.mjs`; it must print `270ba69e…` or every synthetic case's base commit misses.
 - `window.confirm` is refused by Claude's browser pane: set
   `window.confirm = () => true` before "Queue run".
 - Inline python heredocs in Bash trip the rm safety check; write a script file
