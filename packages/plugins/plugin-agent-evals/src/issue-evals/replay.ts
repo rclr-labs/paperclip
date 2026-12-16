@@ -172,7 +172,7 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
 
     let criteria: CriterionVerdict[] | null = null;
     if (deterministicOk) {
-      const diff = await deps.exec(`git diff ${shellQuote(c.repo.base_commit)}`, cwd, COMMAND_TIMEOUT_MS);
+      const diff = await deps.exec(`git diff ${shellQuote(c.repo.base_commit)} --`, cwd, COMMAND_TIMEOUT_MS);
       const evidence = [
         "## Agent comments on the issue",
         ...comments.map((x) => x.body),
@@ -221,8 +221,8 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
       });
     }
     if (worktree) {
-      await deps.exec(`git worktree remove --force ${shellQuote(worktree.cwd)}`, repoRoot, COMMAND_TIMEOUT_MS);
-      if (worktree.branch) await deps.exec(`git branch -D ${shellQuote(worktree.branch)}`, repoRoot, COMMAND_TIMEOUT_MS);
+      await deps.exec(`git worktree remove --force -- ${shellQuote(worktree.cwd)}`, repoRoot, COMMAND_TIMEOUT_MS);
+      if (worktree.branch) await deps.exec(`git branch -D -- ${shellQuote(worktree.branch)}`, repoRoot, COMMAND_TIMEOUT_MS);
     }
   }
 }
