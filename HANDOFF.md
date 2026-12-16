@@ -76,6 +76,63 @@ AFK implementation, branch `evals/main` (worktree
   `pendencias/rclr-paperclip-evals-auto-restore` (host only lets a plugin reset
   agents it manages). Also: the gate does not record the pre-change revision id yet.
 
+## Session 3 (2026-12-16) — Rafael's decisions, partly applied
+Radar answers (status resolvida, **aplicada still false** — set `aplicada: true` + `aplicada_em` only after deploy):
+- `rclr-paperclip-evals-auto-restore`: pause + "Restore" button as the signed-in user, no new host capability.
+- `rclr-paperclip-evals-replay-candidates`: take the recommended column of
+  `doc/plans/2026-12-16-evals-replay-candidates.md` as is.
+- #11: stay on the upstream-322fa6b6 line, don't merge #10.
+
+**Done, pushed, NOT deployed:** `a41594c608` fix(server): canonical entry saves
+(`instructionRevisions.commit`) and managed file saves (`agentFileStore.write`)
+inserted `agent.files_updated` inside their transaction and never published it,
+so **the live gate never fires on a versioned agent's instruction edit**. Now mapped
+to `agent.updated` and published after commit (changed saves only; run-directory
+`apply` syncs deliberately unpublished — each would queue a $25 gate run).
+Red-then-green in `server/src/__tests__/agent-instruction-revisions.test.ts`; 279
+server tests green in the touched suites.
+
+**Why the restore button cannot use `/instructions-bundle/restore`:** upstream no
+longer stores revisions for new saves (history is empty; revision ids are content
+tokens; restore only serves pre-upgrade rows). So "restore previous revision" =
+save the last-known-good entry content back through the canonical content API.
+
+**#14 plugin side — next, red first:**
+1. Migration `007`: `eval_runs` + `instructions_entry_file`, `instructions_content`,
+   `instructions_hash` (update the migration-count test in `tests/plugin.spec.ts`).
+2. In `execute-run.ts` after `ctx.agents.get`: snapshot the entry — `ctx.agents.getRuntime`
+   gives `instructionsRootPath`/`instructionsEntryFile`; read **raw bytes** with fs
+   (like `instance-bundle.ts`), hash = sha256(bytes) (= server `contentHash`, BOM
+   included); content = `bytes.toString("utf8")`; fallback `instructionsEntryContent`.
+3. Store `setInstructionSnapshot`, `lastGoodSnapshot(companyId, agentId, beforeCreatedAt?)`:
+   latest completed instruction run with a hash and (`trigger <> 'gate'` or
+   `verdict = 'passed'`). Add both to the store SQL test.
+4. Gate loop guard in `onAgentUpdated`: skip (and log) when `payload.contentHash`
+   equals the last-good hash — the button's save arrives as actorType user, source
+   `board`, so the plugin-actor guard does not catch it. Test in `tests/gate.spec.ts`
+   (add `lastGoodSnapshot` to the fakes).
+5. Data `gate-restore` {companyId, runId} → last-good snapshot before that run, or
+   `{available:false, reason}`.
+6. UI on a regressed gate run: "Restore last good instructions" → `window.confirm` →
+   `GET /api/agents/:id/instructions-bundle/file?path=<entry>&companyId=…` (take
+   `revision.id`), then `PUT /api/agents/:id/instructions-bundle/file?companyId=…`
+   `{path, content, baseRevisionId}` (`credentials: "include"`; plugin UI is loaded by
+   dynamic import into the host page, so same-origin fetch works). Conflict
+   (409 `INSTRUCTION_REVISION_CONFLICT`) → "instructions changed since the gate ran".
+   Then the user resumes the agent.
+
+**#17 — next:** clone https://github.com/rclr-labs/ekos-demo on the Mac; per recommended
+issue read title/description/started_at/completed_at from the HUB DB (read-only, as in
+session 2) and `git rev-list -1 --before=<started_at> main` (check it predates the
+issue's first commit). Cases are client data: store them as **company** cases
+(import via the Evals page / `import-issue-case`), not in the bundled `issue-cases/`.
+Keep YAML drafts under `doc/plans/evals-replay-cases/`. Blocked, no YAML: HUB-21 (no
+project/repo), HUB-84 (live HML env), HUB-32 (needs a browser on agentes) — say so in
+the doc and on #17.
+
+Then: build + blue/green deploy (disk first; prune after), comment #14/#17, Radar
+`aplicada: true`.
+
 ## Waiting on Rafael (Radar pendências)
 1. **Sign in to Paperclip in Claude's browser pane** (the session cannot enter
    passwords). Needed for: terminate the stuck originals `499f8e91…`
@@ -93,7 +150,6 @@ AFK implementation, branch `evals/main` (worktree
    after deploy). Real replays also need a local `ekos-demo` clone under `/paperclip/`.
 5. **Budget**: the nightly sampler and the Jacto re-run share `evalBudgetMonthlyUsd`
    (default $50) — raise it with both in mind.
-6. **#14 auto-restore** decision (Radar `rclr-paperclip-evals-auto-restore`).
 
 ## Next (in order)
 1. After Rafael signs in: create project `issue-evals-fixture`, turn on
