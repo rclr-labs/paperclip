@@ -126,6 +126,7 @@ describe("worktree replay runner (#19)", () => {
     expect(f.judged[0]).toContain("QA done; report in docs/qa/HUB-123.md.");
     expect(f.judged[0]).toContain("+ new criterion covered");
     expect(f.judged[0]).not.toContain("thanks");
+    expect(f.commands.find((x) => x.command.startsWith("git diff"))?.command).toBe("git diff '3263d6b9a7' --");
   });
 
   it("skips the judge when a deterministic check fails", async () => {
@@ -139,8 +140,8 @@ describe("worktree replay runner (#19)", () => {
     const f = fakes();
     await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: CASE, agentId: TWIN });
     expect(f.commands.slice(-2)).toEqual([
-      { command: `git worktree remove --force '${WORKTREE}'`, cwd: REPO },
-      { command: "git branch -D 'HUB-9-eval'", cwd: REPO },
+      { command: `git worktree remove --force -- '${WORKTREE}'`, cwd: REPO },
+      { command: "git branch -D -- 'HUB-9-eval'", cwd: REPO },
     ]);
   });
 
