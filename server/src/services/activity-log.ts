@@ -36,6 +36,9 @@ const ACTIVITY_ACTION_TO_PLUGIN_EVENT: Readonly<Record<string, PluginEventType>>
   agent_instructions_file_deleted: "agent.updated",
   agent_instructions_path_updated: "agent.updated",
   agent_skills_synced: "agent.updated",
+  // Managed-bundle and canonical instruction saves write their activity row
+  // inside the save transaction and publish it after commit.
+  agent_files_updated: "agent.updated",
 };
 
 let _pluginEventBus: PluginEventBus | null = null;
@@ -168,6 +171,33 @@ export function publishActivity(publication: ActivityPublication) {
     finish(true);
     throw error;
   } finally { finish(); }
+}
+
+/**
+ * Publish an activity row that was already inserted inside a transaction.
+ * Call only after that transaction commits, so plugins never see a rolled-back
+ * change. Details must already be safe to publish (no secrets).
+ */
+export function publishCommittedActivity(row: {
+  companyId: string; actorType: string; actorId: string; action: string;
+  entityType: string; entityId: string; agentId?: string | null; runId?: string | null;
+  responsibleUserId?: string | null; details: Record<string, unknown> | null;
+}) {
+  const payload = { issueId: null, actorType: row.actorType, actorId: row.actorId, action: row.action,
+    entityType: row.entityType, entityId: row.entityId, agentId: row.agentId ?? null, runId: row.runId ?? null,
+    responsibleUserId: row.responsibleUserId ?? null, details: row.details };
+  const pluginEventType = eventTypeForActivityAction(row.action);
+  publishActivity({
+    companyId: row.companyId,
+    payload,
+    pluginEvent: pluginEventType ? {
+      eventId: randomUUID(), eventType: pluginEventType, occurredAt: new Date().toISOString(),
+      actorId: row.actorId, actorType: row.actorType as PluginEvent["actorType"], entityId: row.entityId,
+      entityType: row.entityType, companyId: row.companyId,
+      payload: { ...row.details, ...(pluginEventType !== row.action ? { sourceAction: row.action } : {}),
+        agentId: row.agentId ?? null, runId: row.runId ?? null, responsibleUserId: row.responsibleUserId ?? null },
+    } : null,
+  });
 }
 
 export async function persistActivity(db: Db, input: LogActivityInput) {

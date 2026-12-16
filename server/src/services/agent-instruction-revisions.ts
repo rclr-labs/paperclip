@@ -36,6 +36,7 @@ import {
   authorizeInstructionRead,
 } from "./agent-instruction-authorization.js";
 import type { AuthorizationActor } from "./authorization.js";
+import { publishCommittedActivity } from "./activity-log.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Revision = typeof revisions.$inferSelect;
@@ -220,6 +221,7 @@ export function agentInstructionRevisionService(db: Db) {
   ): Promise<AgentInstructionCommitReceipt> {
     instructionPath(input.entryFile);
     const bytes = "content" in input ? instructionBytes(input.content) : null;
+    let recorded: Parameters<typeof publishCommittedActivity>[0] | null = null;
     const result = await db.transaction(async (tx) => {
       const state = await lockTarget(tx, input, actor.type === "plugin" ? undefined : actor);
       const bound = actor.type === "plugin"
@@ -247,12 +249,15 @@ export function agentInstructionRevisionService(db: Db) {
             )
           : null;
       const candidate = bytes ?? Buffer.from(restored!.contentBase64, "base64");
-      const recordSave = (row: Revision) => tx.insert(activityLog).values({ companyId: input.companyId,
-        actorType: bound.type === "plugin" ? "plugin" : bound.type === "board" ? "user" : "agent",
-        actorId: (bound.type === "plugin" ? bound.pluginId : bound.type === "board" ? bound.userId : bound.agentId)!,
-        agentId: bound.type === "agent" ? bound.agentId : null, runId: row.sourceRunId,
-        responsibleUserId: row.responsibleUserId, action: "agent.files_updated", entityType: "agent", entityId: input.agentId,
-        details: { path: input.entryFile, contentHash: row.contentHash, source: restored ? "legacy_restore" : (input as InstructionCommitInput).source } });
+      const recordSave = (row: Revision) => {
+        recorded = { companyId: input.companyId,
+          actorType: bound.type === "plugin" ? "plugin" : bound.type === "board" ? "user" : "agent",
+          actorId: (bound.type === "plugin" ? bound.pluginId : bound.type === "board" ? bound.userId : bound.agentId)!,
+          agentId: bound.type === "agent" ? bound.agentId : null, runId: row.sourceRunId,
+          responsibleUserId: row.responsibleUserId, action: "agent.files_updated", entityType: "agent", entityId: input.agentId,
+          details: { path: input.entryFile, contentHash: row.contentHash, source: restored ? "legacy_restore" : (input as InstructionCommitInput).source } };
+        return tx.insert(activityLog).values(recorded);
+      };
       const bindEntry = async () => {
         if (
           !state.agent.adapterConfig.instructionsRootPath ||
@@ -298,6 +303,8 @@ export function agentInstructionRevisionService(db: Db) {
       await bindEntry();
       return { row, changed: true };
     });
+    // Plugins (the eval gate, #14) see a committed change only; an unchanged save is not one.
+    if (result.changed && recorded) publishCommittedActivity(recorded);
     return { ...snapshot(result.row), changed: result.changed, materialization: "current" };
   }
 

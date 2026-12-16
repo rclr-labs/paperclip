@@ -12,6 +12,7 @@ import { authorizeInstructionCommit, authorizeInstructionRead } from "./agent-in
 import { assertInstructionPathSafe, instructionPath, instructionBytes, materializeInstructionBytes, readInstructionBytes, MAX_INSTRUCTION_BYTES } from "./agent-instruction-files.js";
 import { agentInstructionsBundleMode, deriveBundleState, resolveManagedInstructionsRoot } from "./agent-instructions.js";
 import type { AuthorizationActor } from "./authorization.js";
+import { publishCommittedActivity } from "./activity-log.js";
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type Agent = typeof agents.$inferSelect;
@@ -180,19 +181,28 @@ export async function isAgentFileSaveRecorded(tx: Tx, agent: Agent, relative: st
 export function agentFileStore(db: Db) {
   async function locked<T>(companyId: string, agentId: string, actor: AuthorizationActor, write: boolean,
     fn: (tx: Tx, agent: Agent, root: string, bound: AuthorizationActor) => Promise<T>) {
-    return db.transaction(async tx => {
+    const changes: Parameters<typeof publishCommittedActivity>[0][] = [];
+    const result = await db.transaction(async tx => {
       const [agent] = await tx.select().from(agents).where(and(eq(agents.companyId, companyId), eq(agents.id, agentId))).for("update");
       if (!agent) throw notFound("Agent not found");
       const bound = write ? await authorizeInstructionCommit(tx, actor, agent) : await authorizeInstructionRead(tx, actor, agent);
       const root = await adoptAgentFiles(tx, agent);
-      return fn(tx, agent, root, bound);
+      pendingChanges.set(tx, changes);
+      try { return await fn(tx, agent, root, bound); } finally { pendingChanges.delete(tx); }
     });
+    // Plugins (the eval gate, #14) see committed changes only.
+    for (const change of changes) publishCommittedActivity(change);
+    return result;
   }
-  async function audit(tx: Tx, agent: Agent, actor: AuthorizationActor, details: Record<string, unknown>) {
-    await tx.insert(activityLog).values({ companyId: agent.companyId, actorType: actor.type === "board" ? "user" : "agent",
+  const pendingChanges = new WeakMap<object, Parameters<typeof publishCommittedActivity>[0][]>();
+  /** Record a save. `changed` saves are also published to plugins after commit. */
+  async function audit(tx: Tx, agent: Agent, actor: AuthorizationActor, details: Record<string, unknown>, changed = true) {
+    const row = { companyId: agent.companyId, actorType: actor.type === "board" ? "user" : "agent",
       actorId: (actor.type === "board" ? actor.userId : actor.agentId)!, agentId: actor.type === "agent" ? actor.agentId : null,
       runId: actor.runId, responsibleUserId: actor.type === "board" ? actor.userId : actor.onBehalfOfUserId,
-      action: "agent.files_updated", entityType: "agent", entityId: agent.id, details });
+      action: "agent.files_updated", entityType: "agent", entityId: agent.id, details };
+    await tx.insert(activityLog).values(row);
+    if (changed) pendingChanges.get(tx)?.push(row);
   }
   return {
     locked,
@@ -220,7 +230,7 @@ export function agentFileStore(db: Db) {
         const currentHash = previous?.hash ?? null;
         const incomingHash = input.bytes === null ? null : fileHash(input.bytes);
         if (currentHash === incomingHash) {
-          if (!await isAgentFileSaveRecorded(tx, agent, relative, incomingHash)) await audit(tx, agent, bound, { path: relative, contentHash: incomingHash });
+          if (!await isAgentFileSaveRecorded(tx, agent, relative, incomingHash)) await audit(tx, agent, bound, { path: relative, contentHash: incomingHash }, false);
           return { contentHash: currentHash, changed: false };
         }
         if (currentHash !== input.baseHash) throw conflict("This file changed since it was read. Reload before saving.", { code: "AGENT_FILE_CONFLICT", path: relative, currentHash });
@@ -300,7 +310,8 @@ export function agentFileStore(db: Db) {
         assertDirectorySize(total, finalEntries.size);
         await mergeDirectoryWithBaseline({ ...input, baseline: applyBaseline, targetDir: root,
           ...(input.checkpoint ? { snapshots: { source: incoming, current } } : {}) });
-        await audit(tx, agent, bound, { sourceRunId: actor.runId, contract: AGENT_FILES_CONTRACT });
+        // Run-directory syncs are not published: they may record every run, and each would queue a gate run.
+        await audit(tx, agent, bound, { sourceRunId: actor.runId, contract: AGENT_FILES_CONTRACT }, false);
         return { storageWarning: storageWarning(total, finalEntries.size, fullFile) };
       }),
   };

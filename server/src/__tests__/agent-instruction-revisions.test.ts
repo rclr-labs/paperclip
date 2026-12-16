@@ -12,6 +12,9 @@ import { agentInstructionWorkingCopyService } from "../services/agent-instructio
 import { instructionBytes, instructionPath, materializeInstructionBytes, readInstructionBytes } from "../services/agent-instruction-files.js";
 import { agentInstructionsService, resolveManagedInstructionsRoot } from "../services/agent-instructions.js";
 import type { AuthorizationActor } from "../services/authorization.js";
+import { setPluginEventBus } from "../services/activity-log.js";
+import { agentFileStore } from "../services/agent-file-store.js";
+import type { PluginEvent } from "@paperclipai/plugin-sdk";
 import { upsertAgentInstructionsFileSchema } from "@paperclipai/shared";
 
 describe("canonical instruction revisions", () => {
@@ -243,5 +246,33 @@ describe("canonical instruction revisions", () => {
     await expect(agentInstructionsService(db).writeFile(agent, entryFile, "bypass")).rejects.toMatchObject({ details: { code: "INSTRUCTION_REVISION_REQUIRED" } });
     await expect(agentInstructionsService(db).deleteFile(agent, entryFile)).rejects.toMatchObject({ status: 422 });
     expect(upsertAgentInstructionsFileSchema.safeParse({ path: entryFile, content: "bad", responsibleUserId: userId }).success).toBe(false);
+  });
+  // #14: the eval gate listens for agent.updated; canonical entry edits must reach plugins.
+  it("publishes agent.updated to plugins after a committed canonical entry save", async () => {
+    const events: PluginEvent[] = [];
+    setPluginEventBus({ emit: async (event: PluginEvent) => { events.push(event); return { errors: [] }; } } as never);
+    const first = await base();
+    const saved = await save("# Edited", first.revision.id);
+    const edit = events.filter((e) => e.eventType === "agent.updated" && e.entityId === agentId);
+    expect(edit).toHaveLength(1);
+    expect(edit[0]).toMatchObject({ companyId, actorType: "agent", actorId,
+      payload: { sourceAction: "agent.files_updated", path: entryFile, source: "cleanup" } });
+    // An unchanged save publishes nothing.
+    const count = events.length;
+    expect((await save("# Edited", saved.revision.id)).changed).toBe(false);
+    expect(events).toHaveLength(count);
+  });
+  it("publishes agent.updated after a committed managed non-entry file save", async () => {
+    const events: PluginEvent[] = [];
+    setPluginEventBus({ emit: async (event: PluginEvent) => { events.push(event); return { errors: [] }; } } as never);
+    const files = agentFileStore(db);
+    const saved = await files.write({ companyId, agentId, path: "notes/TOOLS.md", bytes: Buffer.from("tools v1"), baseHash: null }, actor);
+    expect(saved.changed).toBe(true);
+    const edit = events.filter((e) => e.eventType === "agent.updated" && e.entityId === agentId);
+    expect(edit).toHaveLength(1);
+    expect(edit[0]!.payload).toMatchObject({ sourceAction: "agent.files_updated", path: "notes/TOOLS.md", contentHash: saved.contentHash });
+    const count = events.length;
+    expect((await files.write({ companyId, agentId, path: "notes/TOOLS.md", bytes: Buffer.from("tools v1"), baseHash: saved.contentHash }, actor)).changed).toBe(false);
+    expect(events).toHaveLength(count);
   });
 });
