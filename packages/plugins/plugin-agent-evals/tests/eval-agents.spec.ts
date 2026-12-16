@@ -286,3 +286,16 @@ describe("heartbeat judge", () => {
     }
   });
 });
+
+describe("replay twin (layer 2, #19)", () => {
+  it("hires one eval-marked twin with the agent's full instructions and skills per source digest, and reuses it", async () => {
+    const fake = fakeAgents({ requiresApproval: false });
+    const registry = memoryRegistry();
+    const evalAgents = createEvalAgents({ ctx: { agents: fake.agents } as never, registry, companyId: COMPANY });
+    const id = await evalAgents.replayTwin(AGENT, "QA Engineer", bundle);
+    expect(fake.clones).toEqual([{ sourceCompanyId: COMPANY, targetCompanyId: COMPANY, name: "eval · QA Engineer · replay", purpose: "eval" }]);
+    expect(await evalAgents.replayTwin(AGENT, "QA Engineer", bundle)).toBe(id);
+    expect(fake.clones).toHaveLength(1);
+    expect(registry.rows[0]).toMatchObject({ role: "replay", ablation: "none" });
+  });
+});
