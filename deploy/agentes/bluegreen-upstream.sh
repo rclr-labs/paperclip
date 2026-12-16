@@ -19,7 +19,7 @@ wait_health() { # port expected_sha timeout_s
   local port="$1" sha="$2" deadline=$(( $(date +%s) + $3 )) body
   while (( $(date +%s) < deadline )); do
     body="$(curl -fsS "http://127.0.0.1:$port/api/health" 2>/dev/null || true)"
-    if [[ "$body" == *'"status":"ok"'* && "$body" == *"\"commit\":\"$sha\""* && "$body" == *'"bootstrapStatus":"ready"'* ]]; then
+    if [[ "$body" == '{"status":"ok"'* && "$body" == *"\"commit\":\"$sha\""* && "$body" == *'"bootstrapStatus":"ready"'* ]]; then
       log "health ok on $port: $body"; return 0
     fi
     sleep 5

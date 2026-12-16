@@ -9,9 +9,9 @@ AFK implementation, branch `evals/main` (worktree
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
 ## Production (agentes VM)
-- **Live since 2026-12-16 11:44 UTC: `29455a929a`** (#12, #13, #14, #15, #23 part 1).
+- **Live since 2026-12-16 12:18 UTC: `44427d7540`** (#12–#15, #19 wiring, #20, #23 part 1).
   Health: `curl 127.0.0.1:3101/api/health` shows the commit.
-- Rollback image: `paperclip:upstream-rollback-20261216-1143` (was `9bd5ca28b2`).
+- Rollback images: `paperclip:upstream-rollback-20261216-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
 - Blue/green script: `/opt/paperclip-lab/bluegreen-upstream.sh <image> <full-sha>`
   (copy in `deploy/agentes/bluegreen-upstream.sh`). Green on **3103** (3102 is
   `paperclip-lens`), heartbeat scheduler off, checks health+commit, plugin
@@ -21,12 +21,7 @@ AFK implementation, branch `evals/main` (worktree
   `sudo docker build --target production --build-arg PAPERCLIP_BUILD_COMMIT=<full sha> -t paperclip:evals-<short> .`
   **Without the build arg health reports no commit and the script fails.**
   ~10 min warm cache; images ~9.7 GB; disk 67 GB free at last check.
-- **In flight when this was written:** image `paperclip:evals-3be6e9a6` building
-  (`/tmp/build-evals4.log`). Next step: when the build is done, run
-  `sudo /opt/paperclip-lab/bluegreen-upstream.sh paperclip:evals-3be6e9a6 3be6e9a611d2e61d568ef9c269f0c085534cd72d`.
-  Then check plugin `ready` (the manifest adds 4 capabilities; this local-path
-  plugin is not capability-gated, but confirm) and that migration 006 created
-  `plugin_agent_evals_1a9341c5d7.issue_cases`.
+- The health check matches the top-level `{"status":"ok"` (the nested `databaseBackup.status` once let a `starting` server pass).
 
 ## Done this session (all pushed to `evals/main`)
 - Deploy + post-deploy: the two "… Copy" eval agents carry
@@ -68,8 +63,7 @@ AFK implementation, branch `evals/main` (worktree
    `ekos-demo` workspace has only a repo URL, no path).
 
 ## Next (in order)
-1. Deploy `3be6e9a6` (above).
-2. #18: synthetic trap cases + fixture repo (needs a project with a local clone).
+1. #18: synthetic trap cases + fixture repo (needs a project with a local clone).
 3. #23 rest: Issue evals section — case list/import UI (data `issue-cases`,
    action `import-issue-case`), issue run queueing, issue result view
    (tests/build, artifacts, judge per criterion, process checks, cost/turns/time).
