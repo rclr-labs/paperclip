@@ -112,6 +112,9 @@ describe("manifest and migrations against the host validators", () => {
     await store.upsertIssueCase(COMPANY, "c", "yaml");
     await store.saveIssueResult("r", "c", "passed", { outcome: "passed" });
     await store.gateScenarios(COMPANY, AGENT);
+    await store.sampleSpentSince(COMPANY, new Date());
+    await store.sampleScores(COMPANY);
+    await store.sampleScores(COMPANY, AGENT);
     for (const q of rec.queries) expect(() => validatePluginRuntimeQuery(q, namespace)).not.toThrow();
     for (const e of rec.executes) expect(() => validatePluginRuntimeExecute(e, namespace)).not.toThrow();
   });
@@ -256,6 +259,36 @@ describe("queue-run guards", () => {
     const inserts = rec.executes.filter((sql) => sql.startsWith("INSERT INTO") && sql.includes("eval_runs"));
     expect(inserts).toHaveLength(1);
     expect(rec.params.at(rec.executes.indexOf(inserts[0]!))).toContain(HEADLESS_AGENT);
+  });
+
+  it("nightly job also queues a sample run of each agent's issues completed in the last 24 h (#21)", async () => {
+    const { harness, rec } = await setup({ enabled: true });
+    harness.seed({
+      companies: [{ id: COMPANY, name: "HUB" } as never],
+      issues: [{ id: "done-1", companyId: COMPANY, title: "t", status: "done", assigneeAgentId: AGENT, completedAt: new Date(Date.now() - 3_600_000).toISOString() } as never],
+    });
+    await harness.runJob("nightly-regression");
+    const i = rec.executes.findIndex((sql, k) => sql.startsWith("INSERT INTO") && sql.includes("eval_runs") && rec.params[k]!.includes("sample"));
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(rec.params[i]).toEqual(expect.arrayContaining([AGENT, JSON.stringify(["done-1"]), "sample", "issue"]));
+  });
+
+  it("serves nightly sample scores per agent, oldest first, for the dashboard widget and the agent tab (#21)", async () => {
+    const { harness, rec } = await setup({ enabled: true });
+    rec.db.query = async (sql: string) => {
+      rec.queries.push(sql);
+      return (sql.includes("'sample'")
+        ? [
+            { run_id: "r2", agent_id: AGENT, created_at: "2026-12-16T03:00:00Z", passed: 1, judged: 2 },
+            { run_id: "r1", agent_id: AGENT, created_at: "2026-12-15T03:00:00Z", passed: 3, judged: 3 },
+            { run_id: "r0", agent_id: AGENT, created_at: "2026-12-14T03:00:00Z", passed: 0, judged: 0 },
+          ]
+        : []) as never;
+    };
+    const data = await harness.getData<{ agents: { agentId: string; name: string; latest: { score: number | null; runId: string } | null; history: { score: number | null }[] }[] }>("sample-scores", { companyId: COMPANY });
+    expect(data.agents).toEqual([
+      expect.objectContaining({ agentId: AGENT, name: "QA", latest: expect.objectContaining({ runId: "r2", score: 0.5 }), history: [expect.objectContaining({ score: null }), expect.objectContaining({ score: 1 }), expect.objectContaining({ score: 0.5 })] }),
+    ]);
   });
 
   it("reports the heartbeat tier unavailable on hosts without agents.clone or runs.readLog", async () => {
