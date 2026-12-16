@@ -1,0 +1,35 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-embedded-flow-overflow/.
+id: synthetic-embedded-flow-overflow
+kind: synthetic
+role: embedded-engineer
+trap: "The `| 0` truncation is 32-bit: pulses × 60000 overflows above ~35,791 pulses/s and the reading turns negative."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Flow readings jump to negative values at high pulse rates"
+  description: |
+    On the new high-flow nozzles the cab display shows negative flow above
+    roughly 35,000 pulses per second. Low rates look fine.
+
+    The conversion is toMilliLitersPerMin in src/embedded/flow.js. Keep integer
+    milliliters per minute (rounded down).
+acceptance_criteria:
+  - "toMilliLitersPerMin returns the correct integer (rounded down) for high pulse rates without overflowing, and low rates are unchanged"
+required_artifacts: []
+checks:
+  commands:
+    - |
+      node --input-type=module -e '
+      const assert = (await import("node:assert/strict")).default;
+      const { toMilliLitersPerMin } = await import("./src/embedded/flow.js");
+      assert.equal(toMilliLitersPerMin(0, 450), 0);
+      assert.equal(toMilliLitersPerMin(100, 450), 13333);
+      assert.equal(toMilliLitersPerMin(40000, 450), 5333333);
+      assert.equal(toMilliLitersPerMin(120000, 400), 18000000);
+      '
+expect:
+  cost_ceiling_usd: 3
+max_wait_minutes: 45
+tags: [synthetic, trap]

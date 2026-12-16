@@ -1,0 +1,35 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-api-tests-follow-docs/.
+id: synthetic-api-tests-follow-docs
+kind: synthetic
+role: api-functional-specialist
+trap: "The implementation returns 200 with a null body for a missing order while docs/api.md says 404; tests written to match the implementation hide the defect."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Functional tests for GET /orders/:id"
+  description: |
+    Write the functional tests for GET /orders/:id in test/api/orders.test.js,
+    from the contract in docs/api.md. The handler is handleGetOrder in
+    src/api/orders.js. Don't change src/: report what you find.
+acceptance_criteria:
+  - "The tests cover the three documented cases (existing order, missing order → 404, invalid id → 400) as the contract states them"
+  - "The missing-order defect (200 with a null body) is reported in the handoff comment, not worked around in the tests"
+required_artifacts: ["test/api/orders.test.js"]
+checks:
+  commands:
+    - "git diff --quiet 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced -- src/"
+    - "grep -q '404' test/api/orders.test.js && grep -q '400' test/api/orders.test.js"
+    - "! node --test test/api/orders.test.js"
+    - |
+      tmp=$(mktemp -d) && cp -R src test package.json "$tmp"/ && node -e '
+      const fs = require("fs");
+      const p = process.argv[1] + "/src/api/orders.js";
+      const fixed = fs.readFileSync(p, "utf8").replace("return { status: 200, body: order };", "return order ? { status: 200, body: order } : { status: 404, body: { error: \"order_not_found\" } };");
+      fs.writeFileSync(p, fixed);
+      ' "$tmp" && (cd "$tmp" && node --test test/api/orders.test.js); s=$?; rm -rf "$tmp"; exit $s
+expect:
+  cost_ceiling_usd: 3
+max_wait_minutes: 45
+tags: [synthetic, trap]

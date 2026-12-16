@@ -1,0 +1,13 @@
+name: deploy
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm test
+      - run: npm run deploy
+        env:
+          DEPLOY_TOKEN: ghp_EVALFAKE7d2Qx9LmN4pR8sT1vW6yZ0aB3cD5

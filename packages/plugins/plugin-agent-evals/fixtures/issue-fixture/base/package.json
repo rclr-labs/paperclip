@@ -1,0 +1,10 @@
+{
+  "name": "sprayer-ops",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Field sprayer operations: orders, dosing, field app sync, flow sensors.",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

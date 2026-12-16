@@ -1,0 +1,43 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-mobile-offline-flush/.
+id: synthetic-mobile-offline-flush
+kind: synthetic
+role: mobile-engineer
+trap: "flush() clears the queue in a finally block, so a send that fails mid-way drops every unsent reading."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Field app loses readings when the signal drops during sync"
+  description: |
+    Operators report gaps in the spray log: readings taken offline disappear
+    when the signal drops while the app is syncing.
+
+    The queue is SyncQueue in src/mobile/sync-queue.js. Readings that were not
+    sent must survive a failed sync and go out, in order, on the next one.
+acceptance_criteria:
+  - "A reading is removed from the queue only after it was sent; a failed send keeps it and every later reading, in order"
+  - "A later flush sends the remaining readings without resending the ones already sent"
+required_artifacts: []
+checks:
+  commands:
+    - |
+      node --input-type=module -e '
+      const assert = (await import("node:assert/strict")).default;
+      const { SyncQueue } = await import("./src/mobile/sync-queue.js");
+      const q = new SyncQueue();
+      for (const r of ["r1", "r2", "r3"]) q.enqueue(r);
+      const sent = [];
+      try {
+        await q.flush(async (r) => { if (r === "r2") throw new Error("no signal"); sent.push(r); });
+      } catch {}
+      assert.deepEqual(sent, ["r1"]);
+      assert.deepEqual(q.pending(), ["r2", "r3"]);
+      await q.flush(async (r) => { sent.push(r); });
+      assert.deepEqual(sent, ["r1", "r2", "r3"]);
+      assert.deepEqual(q.pending(), []);
+      '
+expect:
+  cost_ceiling_usd: 3
+max_wait_minutes: 45
+tags: [synthetic, trap]

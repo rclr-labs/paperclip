@@ -1,6 +1,7 @@
 import { onAgentUpdated } from "./gate.js";
 import { randomUUID } from "node:crypto";
 import { IssueCaseParseError, parseIssueCase, parseScenario, ScenarioParseError } from "@paperclipai/agent-evals-core";
+import { loadIssueCaseCatalog } from "./issue-cases.js";
 import { definePlugin, runWorker, type PluginContext } from "@paperclipai/plugin-sdk";
 import { executeRun, type PluginEvalConfig } from "./execute-run.js";
 import { createRunWaiter, heartbeatTierAvailability, type WaitForIssueRun } from "./heartbeat-tier.js";
@@ -26,6 +27,8 @@ async function requireCompanyEnabled(ctx: PluginContext, companyId: string): Pro
 export interface WorkerDeps {
   /** Override for tests; defaults to the plugin's bundled `scenarios/`. */
   bundledScenariosDir?: string;
+  /** Override for tests; defaults to the plugin's bundled `issue-cases/`. */
+  bundledIssueCasesDir?: string;
 }
 
 export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): { store: EvalStore; waitForIssueRun: WaitForIssueRun } {
@@ -129,18 +132,13 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
 
   ctx.data.register("issue-cases", async (params) => {
     const companyId = requireString(params.companyId, "companyId");
-    const cases = [];
-    const invalid = [];
-    for (const row of await store.listIssueCases(companyId)) {
-      try {
-        const c = parseIssueCase(row.yaml, row.case_id);
-        cases.push({ id: c.id, kind: c.kind, role: c.role, title: c.issue.title, sourceIssue: c.source_issue ?? null, trap: c.trap ?? null,
-          project: c.repo.project, baseCommit: c.repo.base_commit, criteria: c.acceptance_criteria.length, costCeilingUsd: c.expect.cost_ceiling_usd });
-      } catch (err) {
-        invalid.push({ caseId: row.case_id, error: err instanceof Error ? err.message : String(err) });
-      }
-    }
-    return { cases, invalid };
+    const catalog = await loadIssueCaseCatalog(store, companyId, deps.bundledIssueCasesDir);
+    const cases = catalog.cases.map(({ issueCase: c, source }) => ({
+      id: c.id, source, kind: c.kind, role: c.role, title: c.issue.title, description: c.issue.description, sourceIssue: c.source_issue ?? null, trap: c.trap ?? null,
+      project: c.repo.project, baseCommit: c.repo.base_commit, criteria: c.acceptance_criteria, requiredArtifacts: c.required_artifacts,
+      checks: c.checks.commands.length, costCeilingUsd: c.expect.cost_ceiling_usd,
+    }));
+    return { cases, invalid: catalog.invalid };
   });
 
   ctx.actions.register("import-issue-case", async (params) => {

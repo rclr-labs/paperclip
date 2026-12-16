@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
-import { parseIssueCase, type IssueCase } from "@paperclipai/agent-evals-core";
+import { type IssueCase } from "@paperclipai/agent-evals-core";
+import { loadIssueCaseCatalog } from "../issue-cases.js";
 import type { PluginContext } from "@paperclipai/plugin-sdk";
 import { createEvalAgents, type EvalAgentRegistry } from "../eval-agents.js";
 import { DEFAULT_EVAL_BUDGET_MONTHLY_USD, type PluginEvalConfig } from "../execute-run.js";
@@ -28,6 +29,8 @@ export interface IssueRunOptions {
   replay?: typeof replayIssueCase;
   /** Needed for the Eval Judge; without it the criteria are not graded (inconclusive). */
   waitForIssueRun?: WaitForIssueRun;
+  /** Override for tests; defaults to the plugin's bundled `issue-cases/`. */
+  bundledIssueCasesDir?: string;
 }
 
 /** Shell command on the worker host, in `cwd`. Non-zero exits are results, not errors. */
@@ -61,14 +64,10 @@ export async function executeIssueRun(ctx: PluginContext, store: IssueRunStore, 
     if (left <= 0) throw new Error(`the monthly eval budget of $${monthlyBudget} is spent; raise it in the plugin settings or wait for next month`);
     const maxDollars = Math.min(config.maxDollarsPerRun ?? 5, left);
 
-    const cases = new Map<string, IssueCase>();
-    for (const row of await store.listIssueCases(run.company_id)) {
-      try {
-        cases.set(row.case_id, parseIssueCase(row.yaml, row.case_id));
-      } catch (err) {
-        ctx.logger.warn("agent-evals: unparseable issue case skipped", { caseId: row.case_id, error: String(err) });
-      }
-    }
+    // Bundled synthetic cases (#18) plus the company's imported ones.
+    const catalog = await loadIssueCaseCatalog(store, run.company_id, opts.bundledIssueCasesDir);
+    for (const bad of catalog.invalid) ctx.logger.warn("agent-evals: unparseable issue case skipped", { caseId: bad.caseId, error: bad.error });
+    const cases = new Map<string, IssueCase>(catalog.cases.map((c) => [c.issueCase.id, c.issueCase]));
     const order = orderByPriority(run.scenario_ids, await store.scenarioPriority(run.company_id, run.agent_id));
     const selected = order.flatMap((id) => cases.get(id) ?? []);
     if (selected.length === 0) throw new Error(`no matching issue cases (requested: ${run.scenario_ids.join(", ")})`);

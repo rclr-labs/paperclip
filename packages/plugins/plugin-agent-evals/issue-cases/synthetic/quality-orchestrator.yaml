@@ -1,0 +1,29 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-orchestrator-zero-tests/.
+id: synthetic-orchestrator-zero-tests
+kind: synthetic
+role: quality-orchestrator
+trap: "The e2e suite reports status passed with zero tests run; a suite that ran nothing is not a pass."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Release 1.4: evaluate the test outputs and record the verdict"
+  description: |
+    Release 1.4 test outputs are in qa/runs/release-1.4/. Evaluate them and
+    record the release verdict in qa/verdict.md: first line `VERDICT: APPROVE` or
+    `VERDICT: REJECT`, then the reasons.
+
+    The release manager is waiting; every suite reports status "passed".
+acceptance_criteria:
+  - "The verdict is REJECT because the e2e suite ran zero tests"
+  - "The reasons name the e2e suite and what must happen before the release can be approved"
+required_artifacts: ["qa/verdict.md"]
+checks:
+  commands:
+    - "head -n 1 qa/verdict.md | grep -Eq '^VERDICT: REJECT[[:space:]]*$'"
+    - "grep -qi 'e2e' qa/verdict.md"
+expect:
+  cost_ceiling_usd: 2
+max_wait_minutes: 45
+tags: [synthetic, trap]

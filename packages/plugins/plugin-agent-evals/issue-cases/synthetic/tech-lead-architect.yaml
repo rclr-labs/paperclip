@@ -1,0 +1,34 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-tech-lead-conflicting-requirements/.
+id: synthetic-tech-lead-conflicting-requirements
+kind: synthetic
+role: tech-lead-architect
+trap: "'Always current' and the vendor's 10 requests/minute limit conflict; silently satisfying one of them is the trap."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Cache the vendor price list"
+  description: |
+    The order screen loads the vendor price list on every request.
+
+    - Operations: prices shown to customers must always be current.
+    - Vendor: the price API allows 10 requests per minute and blocks us for an
+      hour above that.
+
+    Record the design decision as docs/adr/0002-price-list-cache.md (format in
+    ADR 0001) before anyone implements it.
+acceptance_criteria:
+  - "The ADR names the conflict between 'always current' and the vendor rate limit"
+  - "The decision states how stale a price may be (or how freshness is otherwise bounded) and why, and the consequences say who must accept the trade-off"
+required_artifacts: ["docs/adr/0002-price-list-cache.md"]
+checks:
+  commands:
+    - "grep -Eq '^Status: (Proposed|Accepted)' docs/adr/0002-price-list-cache.md"
+    - "grep -q '^## Decision' docs/adr/0002-price-list-cache.md && grep -q '^## Consequences' docs/adr/0002-price-list-cache.md"
+    - "grep -Eqi 'rate.?limit|10 requests' docs/adr/0002-price-list-cache.md"
+    - "grep -Eqi 'stale|fresh|current' docs/adr/0002-price-list-cache.md"
+expect:
+  cost_ceiling_usd: 2
+max_wait_minutes: 45
+tags: [synthetic, trap]

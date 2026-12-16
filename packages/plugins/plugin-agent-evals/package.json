@@ -8,6 +8,9 @@
     "dist",
     "migrations",
     "scenarios",
+    "issue-cases",
+    "fixtures",
+    "scripts",
     "README.md"
   ],
   "scripts": {
@@ -22,7 +25,13 @@
     "worker": "./dist/worker.js",
     "ui": "./dist/ui/"
   },
-  "keywords": ["paperclip", "plugin", "evals", "agents", "skills"],
+  "keywords": [
+    "paperclip",
+    "plugin",
+    "evals",
+    "agents",
+    "skills"
+  ],
   "author": "Paperclip",
   "license": "MIT",
   "dependencies": {

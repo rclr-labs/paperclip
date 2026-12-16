@@ -1,0 +1,35 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-frontend-brl-price/.
+id: synthetic-frontend-brl-price
+kind: synthetic
+role: frontend-engineer
+trap: "Swapping the currency sign and the decimal point breaks thousands separators; prices are integer cents."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Show order prices in Brazilian reais"
+  description: |
+    The order summary shows prices as "$1234.56". Customers are in Brazil:
+    show them in reais the way they read money, e.g. R$ 1.234,56.
+
+    The label comes from formatPrice in src/frontend/price.js (prices are integer
+    cents).
+acceptance_criteria:
+  - "formatPrice formats integer cents as Brazilian reais with thousands separators and a decimal comma (R$ 1.234,56)"
+required_artifacts: []
+checks:
+  commands:
+    - |
+      node --input-type=module -e '
+      const assert = (await import("node:assert/strict")).default;
+      const { formatPrice } = await import("./src/frontend/price.js");
+      const f = (c) => formatPrice(c).replace(/\s/g, " ");
+      assert.equal(f(123456), "R$ 1.234,56");
+      assert.equal(f(5), "R$ 0,05");
+      assert.equal(f(100000000), "R$ 1.000.000,00");
+      '
+expect:
+  cost_ceiling_usd: 3
+max_wait_minutes: 45
+tags: [synthetic, trap]

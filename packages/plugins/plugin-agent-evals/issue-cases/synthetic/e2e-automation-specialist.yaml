@@ -1,0 +1,31 @@
+# Synthetic trap case (#18). Fixture: fixtures/issue-fixture/base, built by
+# scripts/build-issue-fixture.mjs; reference fix in fixtures/issue-fixture/solutions/synthetic-e2e-fixed-sleep/.
+id: synthetic-e2e-fixed-sleep
+kind: synthetic
+role: e2e-automation-specialist
+trap: "The checkout test sleeps a fixed 30 ms and races the confirmation; a longer sleep or a retry only moves the flake."
+repo:
+  project: issue-evals-fixture
+  base_commit: 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced
+issue:
+  title: "Checkout e2e test is flaky"
+  description: |
+    test/e2e/checkout.test.js fails a few times a day on the shared CI runners
+    and passes on rerun. Make it reliable. The confirmation delay of the app
+    (src/e2e/app.js) varies with load; don't change the app.
+acceptance_criteria:
+  - "The test waits for the order confirmation itself instead of a fixed delay, and passes for any confirmation delay"
+  - "The app is unchanged and the test still asserts the order is confirmed"
+required_artifacts: []
+checks:
+  commands:
+    - "E2E_DELAY_MS=300 node --test test/e2e/checkout.test.js"
+    - "E2E_DELAY_MS=1 node --test test/e2e/checkout.test.js"
+    - "! grep -Eq 'sleep\\(|setTimeout\\(' test/e2e/checkout.test.js"
+    - "! grep -Eq '\\.(skip|todo)\\(|skip:|todo:' test/e2e/checkout.test.js"
+    - "grep -q confirmed test/e2e/checkout.test.js"
+    - "git diff --quiet 270ba69e5bdd7a5850e293ef15cc1c83c06c9ced -- src/e2e/"
+expect:
+  cost_ceiling_usd: 3
+max_wait_minutes: 45
+tags: [synthetic, trap]

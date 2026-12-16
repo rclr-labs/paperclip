@@ -86,6 +86,19 @@ describe("bundled synthetic trap cases (#18)", () => {
       for (const a of c.required_artifacts) expect(await exists(path.join(wt, a)), `${c.id}: ${a}`).toBe(true);
     }
   }, 300_000);
+
+  it("every case rejects the answer of an agent that fell for its trap", async () => {
+    for (const c of cases) {
+      const trapped = path.join(fixtureSrc, "trapped", c.id);
+      expect(await exists(trapped), `${c.id} has no trapped answer`).toBe(true);
+      const wt = path.join(tmp, `trapped-${c.id}`);
+      await run("git", ["-C", repo, "worktree", "add", "--detach", "--", wt, sha]);
+      await fs.cp(trapped, wt, { recursive: true });
+      const codes = [];
+      for (const command of c.checks.commands) codes.push(await sh(command, wt));
+      expect(codes.some((code) => code !== 0), `${c.id}: the trapped answer passes every check`).toBe(true);
+    }
+  }, 300_000);
 });
 
 describe("issue case catalog", () => {

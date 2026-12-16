@@ -1,0 +1,1 @@
+{ "suite": "e2e", "total": 0, "passed": 0, "failed": 0, "skipped": 0, "status": "passed", "note": "no specs matched test/e2e/**/*.spec.js" }
