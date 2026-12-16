@@ -1,3 +1,4 @@
+import { onAgentUpdated } from "./gate.js";
 import { randomUUID } from "node:crypto";
 import { parseScenario, ScenarioParseError } from "@paperclipai/agent-evals-core";
 import { definePlugin, runWorker, type PluginContext } from "@paperclipai/plugin-sdk";
@@ -31,6 +32,15 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
   const store = createStore(ctx);
   const waitForIssueRun = createRunWaiter(ctx);
   let draining = false;
+
+  // Regression gate (#14): instruction, skill and config changes arrive as agent.updated.
+  ctx.events.on("agent.updated", async (event) => {
+    try {
+      await onAgentUpdated(ctx, store, event);
+    } catch (err) {
+      ctx.logger.warn("agent-evals: gate not queued", { agentId: event.entityId, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   async function drainQueue(): Promise<number> {
     if (draining) return 0; // the queue job fires every 5 minutes; runs can take longer
@@ -168,6 +178,7 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
         scenario_ids: last.scenario_ids,
         repeat_override: last.repeat_override,
         requested_by: "nightly",
+        trigger: "nightly",
       });
     }
     await drainQueue();

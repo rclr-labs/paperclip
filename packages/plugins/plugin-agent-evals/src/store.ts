@@ -17,6 +17,11 @@ export interface EvalRunRow {
   error: string | null;
   spent_usd: string | number;
   requested_by: string | null;
+  /** Why the run was queued: manual, nightly or gate (#14). */
+  trigger?: string | null;
+  /** Gate runs only: passed | regressed | inconclusive. */
+  verdict?: string | null;
+  action_taken?: string | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
@@ -44,12 +49,39 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
         [companyId, scenarioId, yaml],
       );
     },
-    async queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by">): Promise<void> {
+    async queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string }): Promise<void> {
       await ctx.db.execute(
-        `INSERT INTO ${t("eval_runs")} (id, company_id, agent_id, tier, target_company_id, scenario_ids, repeat_override, requested_by)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
-        [run.id, run.company_id, run.agent_id, run.tier, run.target_company_id, JSON.stringify(run.scenario_ids), run.repeat_override, run.requested_by],
+        `INSERT INTO ${t("eval_runs")} (id, company_id, agent_id, tier, target_company_id, scenario_ids, repeat_override, requested_by, trigger)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
+        [run.id, run.company_id, run.agent_id, run.tier, run.target_company_id, JSON.stringify(run.scenario_ids), run.repeat_override, run.requested_by, run.trigger ?? "manual"],
       );
+    },
+    /**
+     * Scenarios an agent was admitted on, by its latest non-gate heartbeat run
+     * of each: the gate re-runs them after a change (#14). A gate result never
+     * removes a scenario from the gate, so a fix is gated on what regressed.
+     */
+    async gateScenarios(companyId: string, agentId: string): Promise<string[]> {
+      const rows = await ctx.db.query<{ scenario_id: string }>(
+        `SELECT scenario_id FROM (
+           SELECT DISTINCT ON (res.scenario_id) res.scenario_id, res.admission
+           FROM ${t("eval_results")} res JOIN ${t("eval_runs")} r ON r.id = res.run_id
+           WHERE r.company_id = $1 AND r.agent_id = $2 AND r.tier = 'heartbeat' AND r.status = 'completed' AND r.trigger <> 'gate'
+           ORDER BY res.scenario_id, r.created_at DESC
+         ) latest WHERE admission = 'admitted' ORDER BY scenario_id`,
+        [companyId, agentId],
+      );
+      return rows.map((r) => r.scenario_id);
+    },
+    async hasActiveGate(companyId: string, agentId: string): Promise<boolean> {
+      const rows = await ctx.db.query<{ n: number }>(
+        `SELECT 1 AS n FROM ${t("eval_runs")} WHERE company_id = $1 AND agent_id = $2 AND trigger = 'gate' AND status IN ('queued', 'running') LIMIT 1`,
+        [companyId, agentId],
+      );
+      return rows.length > 0;
+    },
+    async setVerdict(runId: string, verdict: string, action: string | null): Promise<void> {
+      await ctx.db.execute(`UPDATE ${t("eval_runs")} SET verdict = $2, action_taken = $3 WHERE id = $1`, [runId, verdict, action]);
     },
     async listQueuedRuns(limit = 5): Promise<EvalRunRow[]> {
       return ctx.db.query(`SELECT * FROM ${t("eval_runs")} WHERE status = 'queued' ORDER BY created_at LIMIT $1`, [limit]);

@@ -1,3 +1,5 @@
+import type { ScenarioReport } from "@paperclipai/agent-evals-core";
+import { concludeGate, GATE_MAX_DOLLARS } from "./gate.js";
 import {
   createAnthropicJudge,
   DEFAULT_JUDGE_MODEL,
@@ -55,7 +57,7 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
     const monthlyBudget = config.evalBudgetMonthlyUsd ?? DEFAULT_EVAL_BUDGET_MONTHLY_USD;
     const left = monthlyBudget - await store.spentThisMonth(run.company_id);
     if (left <= 0) throw new Error(`the monthly eval budget of $${monthlyBudget} is spent; raise it in the plugin settings or wait for next month`);
-    const maxDollars = Math.min(config.maxDollarsPerRun ?? 5, left);
+    const maxDollars = Math.min(run.trigger === "gate" ? GATE_MAX_DOLLARS : config.maxDollarsPerRun ?? 5, left);
     const { scenarios } = await loadScenarioCatalog(store, run.company_id, bundledDir);
     const selected = scenarios.filter((s) => run.scenario_ids.includes(s.scenario.id)).map((s) => s.scenario);
     const missing = run.scenario_ids.filter((id) => !selected.some((s) => s.id === id));
@@ -100,6 +102,7 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
         : undefined;
     }
 
+    const reports: ScenarioReport[] = [];
     for (const base of selected) {
       if (!base.tiers.includes(run.tier)) continue;
       const scenario = run.repeat_override ? { ...base, repeat: run.repeat_override } : base;
@@ -115,8 +118,10 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
         },
       });
       await store.saveResult(run.id, report, attempts);
+      reports.push(report);
     }
     await store.finishRun(run.id, "completed", spent, null);
+    await concludeGate(ctx, store, run, reports);
     await ctx.activity.log({
       companyId: run.company_id,
       message: `Agent eval run completed: ${selected.length} scenario(s), ${run.tier} tier`,

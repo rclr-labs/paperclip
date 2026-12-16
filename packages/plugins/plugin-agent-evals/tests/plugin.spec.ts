@@ -64,6 +64,7 @@ describe("manifest and migrations against the host validators", () => {
   it.each([
     ["001_agent_evals.sql", 5], // 3 tables + 2 indexes
     ["002_eval_agents.sql", 2], // 1 table + 1 index
+    ["003_eval_gate.sql", 3], // 3 columns
   ])("hard-codes the namespace the host derives and %s passes migration validation", (file, count) => {
     expect(namespace).toBe("plugin_agent_evals_1a9341c5d7");
     const sql = readFileSync(path.resolve(here, "../migrations", file), "utf8");
