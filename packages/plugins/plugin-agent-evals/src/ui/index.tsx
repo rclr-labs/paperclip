@@ -19,6 +19,10 @@ interface RunRow {
   id: string;
   agent_id: string;
   tier: string;
+  kind?: string | null;
+  trigger?: string | null;
+  verdict?: string | null;
+  action_taken?: string | null;
   status: string;
   error: string | null;
   spent_usd: string | number;
@@ -49,6 +53,30 @@ const ADMISSION_HELP: Record<ScenarioReport["admission"], string> = {
 };
 
 const ADMISSION_LABEL = (a: ScenarioReport["admission"]) => (a === "not_run" ? "not run" : a);
+
+/** One line per run: when, why (manual | gate | nightly | sample), status, gate verdict, spend. */
+function runLabel(r: RunRow): string {
+  const parts = [new Date(r.created_at).toLocaleString(), r.trigger ?? "manual", r.tier, r.status];
+  if (r.verdict) parts.push(`gate ${r.verdict}${r.action_taken ? ` → agent ${r.action_taken}` : ""}`);
+  if (r.finished_at) parts.push(`$${Number(r.spent_usd).toFixed(2)}`);
+  return parts.join(" · ");
+}
+
+function LatestPerLayer({ companyId, agentId }: { companyId: string; agentId: string }) {
+  const { data } = usePluginData<{ instruction: RunRow | null; issue: RunRow | null }>("agent-summary", { companyId, agentId });
+  if (!data) return null;
+  const line = (label: string, r: RunRow | null) => (
+    <p className="text-sm text-muted-foreground">
+      <span className="text-foreground">{label}:</span> {r ? runLabel(r) : "none yet"}
+    </p>
+  );
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border p-3">
+      {line("Latest instruction test", data.instruction)}
+      {line("Latest issue eval", data.issue)}
+    </div>
+  );
+}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -97,7 +125,7 @@ function RunResults({ companyId, runId }: { companyId: string; runId: string }) 
 function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: string }) {
   const overview = usePluginData<Overview>("overview", { companyId });
   const ready = overview.data?.enabled ? overview.data : undefined;
-  const runs = usePluginData<{ runs: RunRow[] }>("runs", { companyId, agentId });
+  const runs = usePluginData<{ runs: RunRow[] }>("runs", { companyId, agentId, kind: "instruction" });
   const queueRun = usePluginAction("queue-run");
   const priority = usePluginData<{ scenarioIds: string[] }>("scenario-priority", { companyId, agentId });
   const setPriority = usePluginAction("set-scenario-priority");
@@ -227,8 +255,7 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
           {(runs.data?.runs ?? []).map((r) => (
             <li key={r.id} className="flex flex-col gap-2">
               <button type="button" className="text-left text-sm text-foreground hover:underline" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
-                {new Date(r.created_at).toLocaleString()} · {r.tier} · {r.status}
-                {r.finished_at ? ` · $${Number(r.spent_usd).toFixed(2)}` : ""}
+                {runLabel(r)}
               </button>
               {openRun === r.id && <RunResults companyId={companyId} runId={r.id} />}
             </li>
@@ -241,7 +268,12 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
 
 export function AgentEvalsTab({ context }: PluginDetailTabProps) {
   if (!context.companyId || !context.entityId) return null;
-  return <AgentEvalPanel companyId={context.companyId} agentId={context.entityId} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <LatestPerLayer companyId={context.companyId} agentId={context.entityId} />
+      <AgentEvalPanel companyId={context.companyId} agentId={context.entityId} />
+    </div>
+  );
 }
 
 export function EvalsPage({ context }: PluginPageProps) {
@@ -266,9 +298,12 @@ export function EvalsPage({ context }: PluginPageProps) {
       <header className="flex flex-col gap-1">
         <h2 className="text-lg font-semibold text-foreground">Agent evals</h2>
         <p className="text-sm text-muted-foreground">
-          Each scenario runs with the instruction under test and without it. A scenario is kept only when the instruction is what makes the agent pass.
+          <span className="text-foreground">Instruction tests</span> run each pressure scenario with the instruction under test and without it; a scenario is kept only when the instruction is what makes the agent pass, and the admitted ones gate every later change to the agent.{" "}
+          <span className="text-foreground">Issue evals</span> replay whole issues end to end and score real completed work every night.
         </p>
       </header>
+
+      <h2 className="text-base font-semibold text-foreground">Instruction tests</h2>
 
       <Section title="Agent">
         <select className="max-w-sm rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
@@ -297,6 +332,26 @@ export function EvalsPage({ context }: PluginPageProps) {
           {importMessage && <span className="text-sm text-muted-foreground">{importMessage}</span>}
         </div>
       </Section>
+
+      <h2 className="text-base font-semibold text-foreground">Issue evals</h2>
+      <IssueEvals companyId={companyId} agentId={agentId || undefined} />
     </div>
+  );
+}
+
+/** Layer 2 (replayed issues) and online monitoring (nightly samples of real completed issues). */
+function IssueEvals({ companyId, agentId }: { companyId: string; agentId?: string }) {
+  const runs = usePluginData<{ runs: RunRow[] }>("runs", { companyId, agentId, kind: "issue" });
+  const list = runs.data?.runs ?? [];
+  return (
+    <Section title={agentId ? "Issue eval runs for this agent" : "Issue eval runs"}>
+      {runs.error && <p className="text-sm text-destructive">{runs.error.message}</p>}
+      {list.length === 0 && <p className="text-sm text-muted-foreground">No issue evals yet.</p>}
+      <ul className="flex flex-col gap-1">
+        {list.map((r) => (
+          <li key={r.id} className="text-sm text-foreground">{runLabel(r)}</li>
+        ))}
+      </ul>
+    </Section>
   );
 }

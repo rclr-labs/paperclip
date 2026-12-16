@@ -96,7 +96,13 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
   ctx.data.register("runs", async (params) => {
     const companyId = requireString(params.companyId, "companyId");
     const agentId = typeof params.agentId === "string" && params.agentId ? params.agentId : undefined;
-    return { runs: await store.listRuns(companyId, agentId) };
+    const kind = params.kind === "instruction" || params.kind === "issue" ? params.kind : undefined;
+    return { runs: await store.listRuns(companyId, agentId, 50, kind) };
+  });
+
+  ctx.data.register("agent-summary", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    return store.latestRunPerKind(companyId, requireString(params.agentId, "agentId"));
   });
 
   ctx.data.register("run", async (params) => {

@@ -157,10 +157,25 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
       );
       return Number(rows[0]?.spent ?? 0);
     },
-    async listRuns(companyId: string, agentId?: string, limit = 50): Promise<EvalRunRow[]> {
-      return agentId
-        ? ctx.db.query(`SELECT * FROM ${t("eval_runs")} WHERE company_id = $1 AND agent_id = $2 ORDER BY created_at DESC LIMIT $3`, [companyId, agentId, limit])
-        : ctx.db.query(`SELECT * FROM ${t("eval_runs")} WHERE company_id = $1 ORDER BY created_at DESC LIMIT $2`, [companyId, limit]);
+    /** Newest first; optionally one agent and/or one kind (instruction | issue, #23). */
+    async listRuns(companyId: string, agentId?: string, limit = 50, kind?: string): Promise<EvalRunRow[]> {
+      return ctx.db.query(
+        `SELECT * FROM ${t("eval_runs")} WHERE company_id = $1 AND ($2::uuid IS NULL OR agent_id = $2::uuid) AND ($3::text IS NULL OR kind = $3::text)
+         ORDER BY created_at DESC LIMIT $4`,
+        [companyId, agentId ?? null, kind ?? null, limit],
+      );
+    },
+    /** The agent's latest finished run of each layer, for the agent tab (#23). */
+    async latestRunPerKind(companyId: string, agentId: string): Promise<{ instruction: EvalRunRow | null; issue: EvalRunRow | null }> {
+      const rows = await ctx.db.query<EvalRunRow>(
+        `SELECT DISTINCT ON (kind) * FROM ${t("eval_runs")}
+         WHERE company_id = $1 AND agent_id = $2 AND status IN ('completed', 'failed') ORDER BY kind, created_at DESC`,
+        [companyId, agentId],
+      );
+      return {
+        instruction: rows.find((r) => (r.kind ?? "instruction") === "instruction") ?? null,
+        issue: rows.find((r) => r.kind === "issue") ?? null,
+      };
     },
     async getRun(companyId: string, runId: string): Promise<EvalRunRow | null> {
       const rows = await ctx.db.query<EvalRunRow>(`SELECT * FROM ${t("eval_runs")} WHERE company_id = $1 AND id = $2`, [companyId, runId]);
