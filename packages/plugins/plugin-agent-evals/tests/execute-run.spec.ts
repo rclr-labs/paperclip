@@ -40,6 +40,7 @@ function fakeHost(opts: {
   costPerAttempt?: Record<string, number>;
 }) {
   const saved: Array<{ scenarioId: string; admission: string }> = [];
+  const thresholds: number[] = [];
   const finished: Array<{ status: string; spent: number; error: string | null }> = [];
   const issues: Array<Record<string, unknown>> = [];
   const status = new Map<string, string>([[AGENT, "idle"]]);
@@ -53,8 +54,9 @@ function fakeHost(opts: {
     spentThisMonth: async () => opts.spentThisMonth ?? 0,
     scenarioPriority: async () => opts.priority ?? [],
     costPerAttempt: async () => opts.costPerAttempt ?? {},
-    saveResult: async (_runId: string, report: { scenarioId: string; admission: string }) => {
+    saveResult: async (_runId: string, report: { scenarioId: string; admission: string; threshold: number }) => {
       saved.push({ scenarioId: report.scenarioId, admission: report.admission });
+      thresholds.push(report.threshold);
     },
     finishRun: async (_id: string, s: string, spent: number, error: string | null) => {
       finished.push({ status: s, spent, error });
@@ -126,7 +128,7 @@ function fakeHost(opts: {
     requested_by: "board-user-1", created_at: "", started_at: null, finished_at: null,
   };
   const waitForIssueRun = async (issueId: string) => ({ status: "succeeded" as const, error: null, runId: `run-${issueId}` });
-  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs, saved };
+  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs, saved, thresholds };
 }
 
 const emptyBundledDir = () => mkdtempSync(path.join(tmpdir(), "evals-bundled-"));
@@ -203,6 +205,12 @@ describe("scenario priority and the run cap (#15)", () => {
     const h = fakeHost({ scenarios: ["s-a", "s-b"], ...over });
     return { h, run: { ...h.run, scenario_ids: ["s-a", "s-b"] } };
   };
+
+  it("judges at the run's threshold override instead of the scenario's own (gate and re-runs at 0.8)", async () => {
+    const h = fakeHost({ requiresApproval: false });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, { ...h.run, threshold_override: 0.6 }, emptyBundledDir());
+    expect(h.thresholds).toEqual([0.6]);
+  });
 
   it("runs the agent's scenarios in its priority order, unprioritized ones last", async () => {
     const { h, run } = twoScenarios({ requiresApproval: false, priority: ["s-b"] });

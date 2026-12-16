@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScenarioReport } from "@paperclipai/agent-evals-core";
-import { concludeGate, GATE_REPEAT, onAgentUpdated } from "../src/gate.js";
+import { concludeGate, GATE_REPEAT, GATE_THRESHOLD, onAgentUpdated } from "../src/gate.js";
 
 const COMPANY = "11111111-1111-4111-8111-111111111111";
 const AGENT = "33333333-3333-4333-8333-333333333333";
@@ -43,12 +43,16 @@ const event = (over: Record<string, unknown> = {}) => ({
 const report = (scenarioId: string, admission: ScenarioReport["admission"]) => ({ scenarioId, admission }) as ScenarioReport;
 
 describe("eval gate on agent changes (#14)", () => {
+  it("runs at the agreed statistics: repeat 5, threshold 0.8 (#15)", () => {
+    expect([GATE_REPEAT, GATE_THRESHOLD]).toEqual([5, 0.8]);
+  });
+
   it("queues a gate run of the agent's admitted scenarios, both arms, repeat 5, on behalf of the editor", async () => {
     const f = fakes();
     await onAgentUpdated(f.ctx as never, f.store as never, event() as never);
     expect(f.queued).toEqual([expect.objectContaining({
       company_id: COMPANY, agent_id: AGENT, tier: "heartbeat", scenario_ids: ["s-a", "s-b"],
-      repeat_override: GATE_REPEAT, requested_by: "user-rafael", trigger: "gate",
+      repeat_override: GATE_REPEAT, threshold_override: GATE_THRESHOLD, requested_by: "user-rafael", trigger: "gate",
     })]);
   });
 
