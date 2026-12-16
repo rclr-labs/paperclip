@@ -78,9 +78,11 @@ export async function concludeGate(
   reports: ScenarioReport[],
 ): Promise<GateVerdict | null> {
   if (run.trigger !== "gate") return null;
-  const regressed = reports.filter((r) => r.admission === "regressed").map((r) => r.scenarioId);
+  // Scenarios the cap left not run say nothing either way; priority decides which ones those are (#15).
+  const judged = reports.filter((r) => r.admission !== "not_run");
+  const regressed = judged.filter((r) => r.admission === "regressed").map((r) => r.scenarioId);
   const verdict: GateVerdict = regressed.length > 0 ? "regressed"
-    : reports.some((r) => r.admission === "inconclusive") || reports.length === 0 ? "inconclusive" : "passed";
+    : judged.some((r) => r.admission === "inconclusive") || judged.length === 0 ? "inconclusive" : "passed";
   let action: string | null = null;
   if (verdict === "regressed") {
     await ctx.agents.pause(run.agent_id, run.company_id);

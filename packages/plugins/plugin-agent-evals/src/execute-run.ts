@@ -3,6 +3,7 @@ import { concludeGate, GATE_MAX_DOLLARS } from "./gate.js";
 import {
   createAnthropicJudge,
   DEFAULT_JUDGE_MODEL,
+  notRunReport,
   runHeadless,
   runScenario,
   type EvalScenario,
@@ -16,7 +17,7 @@ import { createHeartbeatExecutor, heartbeatTierAvailability, type WaitForIssueRu
 import { EVALS_PROJECT_KEY } from "./manifest.js";
 import { heartbeatAgentBundle, loadInstanceAgentBundle } from "./instance-bundle.js";
 import { loadScenarioCatalog } from "./scenarios.js";
-import type { EvalRunRow, EvalStore } from "./store.js";
+import { orderByPriority, type EvalRunRow, type EvalStore } from "./store.js";
 
 export interface PluginEvalConfig {
   /** Opt-in per company; runs and imports are refused elsewhere. */
@@ -59,7 +60,10 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
     if (left <= 0) throw new Error(`the monthly eval budget of $${monthlyBudget} is spent; raise it in the plugin settings or wait for next month`);
     const maxDollars = Math.min(run.trigger === "gate" ? GATE_MAX_DOLLARS : config.maxDollarsPerRun ?? 5, left);
     const { scenarios } = await loadScenarioCatalog(store, run.company_id, bundledDir);
-    const selected = scenarios.filter((s) => run.scenario_ids.includes(s.scenario.id)).map((s) => s.scenario);
+    // Most important first, so a capped run spends on what matters (#15).
+    const order = orderByPriority(run.scenario_ids, await store.scenarioPriority(run.company_id, run.agent_id));
+    const byId = new Map(scenarios.map((s) => [s.scenario.id, s.scenario]));
+    const selected = order.flatMap((id) => byId.get(id) ?? []);
     const missing = run.scenario_ids.filter((id) => !selected.some((s) => s.id === id));
     if (selected.length === 0) throw new Error(`no matching scenarios (requested: ${run.scenario_ids.join(", ")})`);
     if (missing.length > 0) ctx.logger.warn("agent-evals: scenarios not found", { runId: run.id, missing });
@@ -102,21 +106,39 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
         : undefined;
     }
 
+    const knownCost = await store.costPerAttempt(run.company_id, run.agent_id);
     const reports: ScenarioReport[] = [];
+    let capReached = false;
     for (const base of selected) {
       if (!base.tiers.includes(run.tier)) continue;
       const scenario = run.repeat_override ? { ...base, repeat: run.repeat_override } : base;
-      const { report, attempts } = await runScenario({
+      // Skip what cannot finish inside the cap rather than paying for half a verdict (#15).
+      const expected = (knownCost[scenario.id] ?? 0) * scenario.repeat * 2;
+      if (capReached || spent >= maxDollars || spent + expected > maxDollars) {
+        capReached = true;
+        const report = notRunReport(scenario);
+        await store.saveResult(run.id, report, []);
+        reports.push(report);
+        continue;
+      }
+      let cut = false;
+      const { report: judged, attempts } = await runScenario({
         scenario,
         bundle,
         judge,
         execute: async (arm, s, repetition) => {
-          if (spent >= maxDollars) throw new Error(`budget of $${maxDollars} for this eval run reached`);
+          if (spent >= maxDollars) {
+            cut = true;
+            throw new Error(`budget of $${maxDollars} for this eval run reached`);
+          }
           const trace = await execute(arm, s, repetition);
           spent += trace.usage.costUsd ?? 0;
           return trace;
         },
       });
+      // A scenario the cap interrupted has too few attempts to judge: not run, not inconclusive.
+      const report = cut ? notRunReport(scenario, attempts) : judged;
+      if (cut) capReached = true;
       await store.saveResult(run.id, report, attempts);
       reports.push(report);
     }

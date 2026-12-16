@@ -23,8 +23,10 @@ export interface AttemptResult {
  * - `regressed`: the arm WITH the instruction is below threshold — fix the instruction.
  * - `inconclusive`: too many attempts errored to judge.
  * - `unablated`: the with arm passed but no ablated arm ran (demo/smoke run), so nothing is proven about the instruction.
+ * - `not_run`: the run's spend cap cut the scenario before it could be judged; it says nothing about the agent.
+ *   Never produced by classifyAdmission: the runner assigns it (see notRunReport).
  */
-export type Admission = "admitted" | "decorative" | "regressed" | "inconclusive" | "unablated";
+export type Admission = "admitted" | "decorative" | "regressed" | "inconclusive" | "unablated" | "not_run";
 
 export interface ArmSummary {
   readonly attempts: number;
@@ -85,6 +87,11 @@ export function buildScenarioReport(scenario: Pick<EvalScenario, "id" | "thresho
     rationalizations,
     costUsd,
   };
+}
+
+/** Report for a scenario the spend cap left unjudged; partial attempts still count toward its cost. */
+export function notRunReport(scenario: Pick<EvalScenario, "id" | "threshold">, attempts: readonly AttemptResult[] = []): ScenarioReport {
+  return { ...buildScenarioReport(scenario, attempts), admission: "not_run" };
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;

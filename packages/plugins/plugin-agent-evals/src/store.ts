@@ -1,6 +1,9 @@
 import type { PluginContext } from "@paperclipai/plugin-sdk";
 import type { AttemptResult, ScenarioReport } from "@paperclipai/agent-evals-core";
 import type { EvalAgentRecord, EvalAgentRegistry } from "./eval-agents.js";
+import { orderByPriority } from "./priority.js";
+
+export { orderByPriority };
 
 export type EvalTier = "headless" | "heartbeat";
 export type RunStatus = "queued" | "running" | "completed" | "failed";
@@ -38,6 +41,14 @@ export interface EvalResultRow {
 /** Thin data access over the plugin's namespaced tables (see migrations/001_agent_evals.sql). */
 export function createStore(ctx: Pick<PluginContext, "db">) {
   const t = (name: string) => `${ctx.db.namespace}.${name}`;
+  /** The agent's scenario priority order, most important first (#15). */
+  async function scenarioPriority(companyId: string, agentId: string): Promise<string[]> {
+    const rows = await ctx.db.query<{ scenario_id: string }>(
+      `SELECT scenario_id FROM ${t("scenario_priorities")} WHERE company_id = $1 AND agent_id = $2 ORDER BY position, scenario_id`,
+      [companyId, agentId],
+    );
+    return rows.map((r) => r.scenario_id);
+  }
   return {
     async listCompanyScenarios(companyId: string): Promise<{ scenario_id: string; yaml: string }[]> {
       return ctx.db.query(`SELECT scenario_id, yaml FROM ${t("scenarios")} WHERE company_id = $1 ORDER BY scenario_id`, [companyId]);
@@ -71,7 +82,33 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
          ) latest WHERE admission = 'admitted' ORDER BY scenario_id`,
         [companyId, agentId],
       );
-      return rows.map((r) => r.scenario_id);
+      // The gate spends its cap on the agent's most important scenarios first (#15).
+      return orderByPriority(rows.map((r) => r.scenario_id), await scenarioPriority(companyId, agentId));
+    },
+    scenarioPriority,
+    async setScenarioPriority(companyId: string, agentId: string, scenarioIds: readonly string[]): Promise<void> {
+      await ctx.db.execute(`DELETE FROM ${t("scenario_priorities")} WHERE company_id = $1 AND agent_id = $2`, [companyId, agentId]);
+      if (scenarioIds.length === 0) return;
+      await ctx.db.execute(
+        `INSERT INTO ${t("scenario_priorities")} (company_id, agent_id, scenario_id, position)
+         SELECT $1, $2, ids.scenario_id, ids.position::int - 1 FROM jsonb_array_elements_text($3::jsonb) WITH ORDINALITY AS ids(scenario_id, position)`,
+        [companyId, agentId, JSON.stringify(scenarioIds)],
+      );
+    },
+    /**
+     * Cost per attempt of each scenario on this agent, from its latest judged
+     * result: the runner skips a scenario whose expected cost no longer fits (#15).
+     */
+    async costPerAttempt(companyId: string, agentId: string): Promise<Record<string, number>> {
+      const rows = await ctx.db.query<{ scenario_id: string; cost: string | number }>(
+        `SELECT DISTINCT ON (res.scenario_id) res.scenario_id,
+                (res.report->>'costUsd')::numeric / nullif((res.report->'with'->>'attempts')::int + (res.report->'ablated'->>'attempts')::int, 0) AS cost
+         FROM ${t("eval_results")} res JOIN ${t("eval_runs")} r ON r.id = res.run_id
+         WHERE r.company_id = $1 AND r.agent_id = $2 AND res.admission <> 'not_run'
+         ORDER BY res.scenario_id, r.created_at DESC`,
+        [companyId, agentId],
+      );
+      return Object.fromEntries(rows.filter((r) => r.cost !== null && Number(r.cost) > 0).map((r) => [r.scenario_id, Number(r.cost)]));
     },
     async hasActiveGate(companyId: string, agentId: string): Promise<boolean> {
       const rows = await ctx.db.query<{ n: number }>(

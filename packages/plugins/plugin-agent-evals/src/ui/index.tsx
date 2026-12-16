@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { PluginDetailTabProps, PluginPageProps } from "@paperclipai/plugin-sdk/ui";
 import { usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui/hooks";
+import { moveInPriority } from "../priority.js";
 
 type TierState = { available: true } | { available: false; reason: string };
 
@@ -31,7 +32,7 @@ interface ScenarioReport {
   with: { attempts: number; errored: number; passRate: number };
   ablated: { attempts: number; errored: number; passRate: number };
   delta: number;
-  admission: "admitted" | "decorative" | "regressed" | "inconclusive" | "unablated";
+  admission: "admitted" | "decorative" | "regressed" | "inconclusive" | "unablated" | "not_run";
   rationalizations: string[];
   costUsd: number;
 }
@@ -44,7 +45,10 @@ const ADMISSION_HELP: Record<ScenarioReport["admission"], string> = {
   regressed: "The agent fails even with the instruction. Fix the instruction or skill.",
   inconclusive: "Too many attempts errored to judge.",
   unablated: "Only the with arm ran (demo run): the agent passed, but nothing is proven about the instruction.",
+  not_run: "Not run: the run's spend cap was reached before this scenario could be judged. Raise its priority to run it first.",
 };
+
+const ADMISSION_LABEL = (a: ScenarioReport["admission"]) => (a === "not_run" ? "not run" : a);
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -68,7 +72,7 @@ function RunResults({ companyId, runId }: { companyId: string; runId: string }) 
         <div key={scenario_id} className="rounded-md border border-border p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <span className="font-mono text-sm text-foreground">{scenario_id}</span>
-            <span className="text-sm font-medium text-foreground">{report.admission}</span>
+            <span className="text-sm font-medium text-foreground">{ADMISSION_LABEL(report.admission)}</span>
           </div>
           <p className="text-sm text-muted-foreground">
             with {pct(report.with.passRate)} ({report.with.attempts}) · without {pct(report.ablated.passRate)} ({report.ablated.attempts}) · Δ {pct(report.delta)} · ${report.costUsd.toFixed(2)}
@@ -95,6 +99,8 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
   const ready = overview.data?.enabled ? overview.data : undefined;
   const runs = usePluginData<{ runs: RunRow[] }>("runs", { companyId, agentId });
   const queueRun = usePluginAction("queue-run");
+  const priority = usePluginData<{ scenarioIds: string[] }>("scenario-priority", { companyId, agentId });
+  const setPriority = usePluginAction("set-scenario-priority");
   const [selected, setSelected] = useState<string[]>([]);
   const [tier, setTier] = useState<"headless" | "heartbeat">("heartbeat");
   const [openRun, setOpenRun] = useState<string | null>(null);
@@ -102,7 +108,23 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
   const [busy, setBusy] = useState(false);
 
   const tierState = ready?.tiers[tier];
-  const eligible = useMemo(() => (ready?.scenarios ?? []).filter((s) => s.tiers.includes(tier)), [ready, tier]);
+  const order = priority.data?.scenarioIds ?? [];
+  // Shown in the agent's priority order: a capped run (the gate's $25) runs the top ones first.
+  const eligible = useMemo(() => {
+    const list = (ready?.scenarios ?? []).filter((s) => s.tiers.includes(tier));
+    const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : Number.POSITIVE_INFINITY);
+    return [...list].sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id));
+  }, [ready, tier, order]);
+
+  async function move(id: string, dir: -1 | 1) {
+    const next = moveInPriority(order, (ready?.scenarios ?? []).map((s) => s.id), id, dir, eligible.map((s) => s.id));
+    try {
+      await setPriority({ companyId, agentId, scenarioIds: next });
+      priority.refresh();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   async function submit() {
     if (tier === "heartbeat" && !window.confirm("This run creates eval issues in the Evals project, assigns them to this agent (and to a copy of it without the instruction), and spends from this company's monthly eval budget. Continue?")) return;
@@ -147,9 +169,14 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
         ) : (
           !ready?.judge.enabled && <p className="text-sm text-muted-foreground">No judge configured: only deterministic checks decide.</p>
         )}
+        <p className="text-sm text-muted-foreground">Listed by priority: when a run hits its spend cap, the scenarios at the bottom are recorded as not run. Use ↑ ↓ to reorder.</p>
         <ul className="flex flex-col gap-1">
-          {eligible.map((s) => (
-            <li key={s.id}>
+          {eligible.map((s, index) => (
+            <li key={s.id} className="flex items-start gap-2">
+              <span className="flex shrink-0 gap-1 text-sm">
+                <button type="button" aria-label={`Raise priority of ${s.id}`} className="rounded border border-border px-1 disabled:opacity-30" disabled={index === 0} onClick={() => move(s.id, -1)}>↑</button>
+                <button type="button" aria-label={`Lower priority of ${s.id}`} className="rounded border border-border px-1 disabled:opacity-30" disabled={index === eligible.length - 1} onClick={() => move(s.id, 1)}>↓</button>
+              </span>
               <label className="flex items-start gap-2 text-sm text-foreground">
                 <input
                   type="checkbox"

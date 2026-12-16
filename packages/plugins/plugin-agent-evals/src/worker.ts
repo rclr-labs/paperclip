@@ -106,6 +106,21 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
     return { run, results: await store.listResults(run.id) };
   });
 
+  ctx.data.register("scenario-priority", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    return { scenarioIds: await store.scenarioPriority(companyId, requireString(params.agentId, "agentId")) };
+  });
+
+  ctx.actions.register("set-scenario-priority", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    await requireCompanyEnabled(ctx, companyId);
+    const agentId = requireString(params.agentId, "agentId");
+    const raw = Array.isArray(params.scenarioIds) ? params.scenarioIds : [];
+    const scenarioIds = [...new Set(raw.filter((s): s is string => typeof s === "string" && s.length > 0))];
+    await store.setScenarioPriority(companyId, agentId, scenarioIds);
+    return { ok: true, scenarioIds };
+  });
+
   ctx.actions.register("import-scenario", async (params) => {
     const companyId = requireString(params.companyId, "companyId");
     await requireCompanyEnabled(ctx, companyId);
