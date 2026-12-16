@@ -65,6 +65,7 @@ interface CloneInput {
   instructionsOverride?: { entryFile: string; content: string } | { files: Record<string, string>; entryFile?: string };
   removeSkills?: string[];
   responsibleUserId?: string;
+  purpose?: "eval";
 }
 
 /** Host lifecycle phases in which a paused agent cannot be resumed yet (the host is still preparing or verifying the hire). */
@@ -143,7 +144,7 @@ export function createEvalAgents(input: EvalAgentsInput) {
   }
 
   async function hire(sourceAgentId: string, role: EvalAgentRole, ablation: string, digest: string, name: string, clone: Omit<CloneInput, "sourceCompanyId" | "targetCompanyId" | "name">): Promise<string> {
-    const result = await agents.clone(sourceAgentId, { sourceCompanyId: input.companyId, targetCompanyId: input.companyId, name, ...clone,
+    const result = await agents.clone(sourceAgentId, { sourceCompanyId: input.companyId, targetCompanyId: input.companyId, name, ...clone, purpose: "eval",
       ...(input.responsibleUserId ? { responsibleUserId: input.responsibleUserId } : {}) });
     await input.registry.save({ company_id: input.companyId, source_agent_id: sourceAgentId, role, ablation, source_digest: digest, eval_agent_id: result.agent.id, name });
     if (result.requiresApproval) throw new AwaitingApprovalError(name);

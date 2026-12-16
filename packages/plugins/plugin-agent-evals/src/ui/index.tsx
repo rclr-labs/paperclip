@@ -105,7 +105,7 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
   const eligible = useMemo(() => (ready?.scenarios ?? []).filter((s) => s.tiers.includes(tier)), [ready, tier]);
 
   async function submit() {
-    if (tier === "heartbeat" && !window.confirm("This run creates eval issues in the Evals project, assigns them to this agent (and to a copy of it without the instruction), and spends this agent's budget. Continue?")) return;
+    if (tier === "heartbeat" && !window.confirm("This run creates eval issues in the Evals project, assigns them to this agent (and to a copy of it without the instruction), and spends from this company's monthly eval budget. Continue?")) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -138,7 +138,7 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
         </div>
         {tier === "heartbeat" && (
           <p className="text-sm text-muted-foreground">
-            Runs on this agent in this company. Eval issues go to the Evals project and are cancelled when the run ends; their cost counts toward the agent's budget.
+            Runs on this agent in this company. Eval issues go to the Evals project (hidden from the board) and are cancelled when the run ends; their cost comes out of the monthly eval budget.
           </p>
         )}
         {tierState && !tierState.available && <p className="text-sm text-muted-foreground">Unavailable: {tierState.reason}</p>}

@@ -23,6 +23,8 @@ export interface PluginEvalConfig {
   judgeModel?: string;
   judgeApiKey?: unknown;
   maxDollarsPerRun?: number;
+  /** Monthly cap (USD) on all eval spend in the company, separate from agent budgets (#13). */
+  evalBudgetMonthlyUsd?: number;
 }
 
 export async function buildJudge(ctx: PluginContext, config: PluginEvalConfig, companyId: string): Promise<JudgeAttempt | undefined> {
@@ -40,6 +42,9 @@ export async function buildJudge(ctx: PluginContext, config: PluginEvalConfig, c
   });
 }
 
+/** Monthly eval budget when the company has not set one (#13). */
+export const DEFAULT_EVAL_BUDGET_MONTHLY_USD = 50;
+
 /** Execute one claimed run end to end; never throws (failures are recorded on the run). */
 export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIssueRun: WaitForIssueRun, run: EvalRunRow, bundledDir?: string): Promise<void> {
   const config = (await ctx.config.get(run.company_id)) as PluginEvalConfig;
@@ -47,7 +52,10 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
   let evalAgents: EvalAgents | undefined;
   try {
     if (config.enabled !== true) throw new Error("Agent Evals is not enabled in this company");
-    const maxDollars = config.maxDollarsPerRun ?? 5;
+    const monthlyBudget = config.evalBudgetMonthlyUsd ?? DEFAULT_EVAL_BUDGET_MONTHLY_USD;
+    const left = monthlyBudget - await store.spentThisMonth(run.company_id);
+    if (left <= 0) throw new Error(`the monthly eval budget of $${monthlyBudget} is spent; raise it in the plugin settings or wait for next month`);
+    const maxDollars = Math.min(config.maxDollarsPerRun ?? 5, left);
     const { scenarios } = await loadScenarioCatalog(store, run.company_id, bundledDir);
     const selected = scenarios.filter((s) => run.scenario_ids.includes(s.scenario.id)).map((s) => s.scenario);
     const missing = run.scenario_ids.filter((id) => !selected.some((s) => s.id === id));

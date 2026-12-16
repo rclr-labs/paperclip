@@ -1,3 +1,4 @@
+import { isEvalAgent } from "../lib/eval-agent-metadata.js";
 import { type BudgetServiceHooks } from "./budgets.js";
 
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -204,7 +205,7 @@ export function agentService(db: Db, budgetHooks: BudgetServiceHooks = {}) {
 
     orgForCompany: async (companyId: string) => {
       const allCompanyRows = await listCompanyAgentRows(companyId);
-      const rows = allCompanyRows.filter((row) => row.status !== "terminated");
+      const rows = allCompanyRows.filter((row) => row.status !== "terminated" && !isEvalAgent(row));
       const normalizedRows = normalizeAgentRows(rows, allCompanyRows);
       const byManager = new Map<string | null, typeof normalizedRows>();
       for (const row of normalizedRows) {

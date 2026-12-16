@@ -309,6 +309,12 @@ describe("agent search", () => {
     expect(filterAgents(agents, "all", new Set(), "   ")).toEqual([alpha, beta]);
   });
 
+  it("leaves eval agents (ablated twins, the Eval Judge) out of every tab (#13)", () => {
+    const real = makeAgent({ id: "real", name: "QA" });
+    const twin = makeAgent({ id: "twin", name: "eval · QA · without instructions", metadata: { paperclipEval: { pluginKey: "paperclipai.plugin-agent-evals" } } });
+    expect(filterAgents([real, twin], "all", new Set())).toEqual([real]);
+  });
+
   it("retains the hierarchy above a matching report and promotes reports of hidden agents", () => {
     const child = { id: "child", name: "Designer", role: "designer", status: "paused", reports: [] };
     const root = { id: "root", name: "CEO", role: "ceo", status: "active", reports: [child] };

@@ -31,15 +31,17 @@ const resultLine = (text: string, cost: number) =>
  * particular getRuntime is refused, as the host refuses it to any plugin that
  * does not own the agent's lifecycle.
  */
-function fakeHost(opts: { requiresApproval: boolean }) {
+function fakeHost(opts: { requiresApproval: boolean; config?: Record<string, unknown>; spentThisMonth?: number }) {
   const finished: Array<{ status: string; spent: number; error: string | null }> = [];
   const issues: Array<Record<string, unknown>> = [];
   const status = new Map<string, string>([[AGENT, "idle"]]);
   const names = new Map<string, string>([[AGENT, "QA Engineer"]]);
   let clones = 0;
+  const cloneInputs: Array<Record<string, unknown>> = [];
   const registry: Array<Record<string, unknown>> = [];
   const store = {
     listCompanyScenarios: async () => [{ scenario_id: "s-verdict", yaml: SCENARIO }],
+    spentThisMonth: async () => opts.spentThisMonth ?? 0,
     saveResult: async () => undefined,
     finishRun: async (_id: string, s: string, spent: number, error: string | null) => {
       finished.push({ status: s, spent, error });
@@ -54,7 +56,7 @@ function fakeHost(opts: { requiresApproval: boolean }) {
     },
   };
   const ctx = {
-    config: { get: async () => ({ enabled: true, maxDollarsPerRun: 3 }) },
+    config: { get: async () => ({ enabled: true, maxDollarsPerRun: 3, ...opts.config }) },
     logger: { warn: () => undefined, error: () => undefined, info: () => undefined },
     activity: { log: async () => undefined },
     projects: { managed: { reconcile: async () => ({ projectId: PROJECT }) } },
@@ -78,6 +80,7 @@ function fakeHost(opts: { requiresApproval: boolean }) {
             }
           : null,
       clone: async (_id: string, input: { name: string }) => {
+        cloneInputs.push(input);
         const id = `eval-${++clones}`;
         status.set(id, opts.requiresApproval ? "pending_approval" : "paused");
         names.set(id, input.name);
@@ -110,7 +113,7 @@ function fakeHost(opts: { requiresApproval: boolean }) {
     requested_by: "board-user-1", created_at: "", started_at: null, finished_at: null,
   };
   const waitForIssueRun = async (issueId: string) => ({ status: "succeeded" as const, error: null, runId: `run-${issueId}` });
-  return { ctx, store, run, finished, issues, status, waitForIssueRun };
+  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs };
 }
 
 const emptyBundledDir = () => mkdtempSync(path.join(tmpdir(), "evals-bundled-"));
@@ -152,5 +155,31 @@ describe("executeRun on the heartbeat tier", () => {
     await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, nightly, emptyBundledDir());
     expect(h.issues.length).toBeGreaterThan(0);
     expect(h.issues.every((i) => i.actor === undefined)).toBe(true);
+  });
+});
+
+describe("eval budget and eval agents (#13)", () => {
+  it("hires every eval agent with the eval purpose", async () => {
+    const h = fakeHost({ requiresApproval: false });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.cloneInputs.length).toBeGreaterThan(0);
+    expect(h.cloneInputs.every((c) => c.purpose === "eval")).toBe(true);
+  });
+
+  it("refuses to start when the company's monthly eval budget is spent, before hiring or creating anything", async () => {
+    const h = fakeHost({ requiresApproval: false, config: { evalBudgetMonthlyUsd: 10 }, spentThisMonth: 10 });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.finished).toEqual([{ status: "failed", spent: 0, error: expect.stringMatching(/monthly eval budget of \$10 is spent/) }]);
+    expect(h.cloneInputs).toEqual([]);
+    expect(h.issues).toEqual([]);
+  });
+
+  it("caps a run at what is left of the monthly eval budget", async () => {
+    // $0.05 left: the 'with' attempt ($0.10) runs, the ablated one is refused.
+    // A full run would spend $0.21 (two arms + judge).
+    const h = fakeHost({ requiresApproval: false, config: { evalBudgetMonthlyUsd: 10 }, spentThisMonth: 9.95 });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.finished[0]!.spent).toBeGreaterThan(0);
+    expect(h.finished[0]!.spent).toBeLessThan(0.2);
   });
 });

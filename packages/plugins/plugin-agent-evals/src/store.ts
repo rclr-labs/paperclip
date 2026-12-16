@@ -75,6 +75,15 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
         [runId, report.scenarioId, report.admission, JSON.stringify(report), JSON.stringify(attempts)],
       );
     },
+    /** Eval spend recorded on this company's runs since the start of the current UTC month (#13). */
+    async spentThisMonth(companyId: string): Promise<number> {
+      const rows = await ctx.db.query<{ spent: string | number | null }>(
+        `SELECT coalesce(sum(spent_usd), 0) AS spent FROM ${t("eval_runs")}
+         WHERE company_id = $1 AND created_at >= date_trunc('month', now() AT TIME ZONE 'utc') AT TIME ZONE 'utc'`,
+        [companyId],
+      );
+      return Number(rows[0]?.spent ?? 0);
+    },
     async listRuns(companyId: string, agentId?: string, limit = 50): Promise<EvalRunRow[]> {
       return agentId
         ? ctx.db.query(`SELECT * FROM ${t("eval_runs")} WHERE company_id = $1 AND agent_id = $2 ORDER BY created_at DESC LIMIT $3`, [companyId, agentId, limit])

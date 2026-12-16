@@ -92,6 +92,7 @@ describe("eval agents (ablated twins and the judge)", () => {
       name: "eval · QA Engineer · without instructions + release-checklist",
       instructionsOverride: { files: { "AGENTS.md": "" }, entryFile: "AGENTS.md" },
       removeSkills: ["release-checklist"],
+      purpose: "eval",
     }]);
     expect(await evalAgents.ablatedTwin(AGENT, "QA Engineer", bundle, scenario)).toBe(id);
     expect(fake.clones).toHaveLength(1);
@@ -181,6 +182,7 @@ describe("eval agents (ablated twins and the judge)", () => {
       name: "eval · Eval Judge",
       instructionsOverride: { files: { "AGENTS.md": JUDGE_INSTRUCTIONS }, entryFile: "AGENTS.md" },
       removeSkills: [`company/${COMPANY}/release-checklist`, `company/${COMPANY}/other`],
+      purpose: "eval",
     });
     expect(await evalAgents.judge("another-source-agent")).toBe(judge);
     expect(fake.clones).toHaveLength(1);

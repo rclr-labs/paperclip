@@ -1242,6 +1242,7 @@ export function startWorkerRpcHost(options: WorkerRpcHostOptions): WorkerRpcHost
             ...(input.instructionsOverride !== undefined ? { instructionsOverride: input.instructionsOverride } : {}),
             ...(input.removeSkills !== undefined ? { removeSkills: input.removeSkills } : {}),
             ...(input.responsibleUserId !== undefined ? { responsibleUserId: input.responsibleUserId } : {}),
+            ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
           });
         },
 

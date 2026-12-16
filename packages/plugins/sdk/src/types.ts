@@ -1795,6 +1795,12 @@ export interface PluginAgentsClient {
      * Must be an active, non-viewer member of the target company.
      */
     responsibleUserId?: string;
+    /**
+     * "eval": the clone is an eval agent (ablated twin, judge). It is marked
+     * with metadata.paperclipEval, kept off the org chart and dashboard
+     * agent counts, and gets no budget of its own.
+     */
+    purpose?: "eval";
   }): Promise<PluginAgentCloneResult>;
   /** Resolve and reconcile manifest-declared plugin-managed agents by stable key. Requires `agents.managed`. */
   managed: {

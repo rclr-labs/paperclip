@@ -78,7 +78,9 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
   ctx.data.register("agents", async (params) => {
     const companyId = requireString(params.companyId, "companyId");
     const agents = await ctx.agents.list({ companyId });
-    return { agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.role, title: a.title ?? null })) };
+    // Eval agents (twins, the judge) are never eval targets themselves (#13).
+    const team = agents.filter((a) => !((a as { metadata?: Record<string, unknown> | null }).metadata ?? {})["paperclipEval"]);
+    return { agents: team.map((a) => ({ id: a.id, name: a.name, role: a.role, title: a.title ?? null })) };
   });
 
   ctx.data.register("runs", async (params) => {

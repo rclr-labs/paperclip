@@ -2218,6 +2218,12 @@ export interface WorkerToHostMethods {
        * target company.
        */
       responsibleUserId?: string;
+      /**
+       * "eval": the clone is an eval agent (ablated twin, judge). It is marked
+       * with metadata.paperclipEval, kept off the org chart and dashboard
+       * agent counts, and gets no budget of its own.
+       */
+      purpose?: "eval";
     },
     result: PluginAgentCloneResult,
   ];

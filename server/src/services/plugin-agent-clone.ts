@@ -15,6 +15,7 @@ import { agentService } from "./agents.js";
 import { approvalService } from "./approvals.js";
 import { budgetService } from "./budgets.js";
 import { notFound, unprocessable } from "../errors.js";
+import { EVAL_AGENT_METADATA_KEY } from "../lib/eval-agent-metadata.js";
 
 /**
  * Adapter-config keys that point at the source agent's own instruction files.
@@ -44,6 +45,8 @@ export interface PluginAgentCloneInput {
   removeSkills?: string[];
   /** Board user the clone is hired on behalf of; validated by the host. */
   responsibleUserId?: string;
+  /** "eval" marks an eval agent: hidden from the team views, no budget of its own. */
+  purpose?: "eval";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -213,6 +216,7 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
     const config = await buildCloneConfig(source, cloneId, crossCompany, input.targetCompanyId, removeSkills);
     const requiresApproval = company.requireBoardApprovalForNewAgents;
     const name = nonEmptyString(input.name) ?? source.name;
+    const isEval = input.purpose === "eval";
 
     let created = await lifecycle.requestHire(input.targetCompanyId, {
       id: cloneId,
@@ -227,13 +231,15 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
       adapterConfig: config.adapterConfig,
       runtimeConfig: config.runtimeConfig,
       defaultEnvironmentId: config.defaultEnvironmentId,
-      budgetMonthlyCents: source.budgetMonthlyCents ?? 0,
+      // Eval agents spend from the plugin's eval budget, never a copy of the source's.
+      budgetMonthlyCents: isEval ? 0 : source.budgetMonthlyCents ?? 0,
       // Elevated permissions are granted by a board user, never inherited, and
       // a plugin-made copy never hires agents or creates skills on its own.
       permissions: { canCreateAgents: false, canCreateSkills: false },
       status: requiresApproval ? "pending_approval" : "idle",
       metadata: {
         clonedFrom: { agentId: source.id, companyId: source.companyId, pluginKey: plugin.pluginKey },
+        ...(isEval ? { [EVAL_AGENT_METADATA_KEY]: { pluginKey: plugin.pluginKey } } : {}),
       },
       spentMonthlyCents: 0,
       lastHeartbeatAt: null,

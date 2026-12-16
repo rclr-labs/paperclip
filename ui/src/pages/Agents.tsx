@@ -73,6 +73,12 @@ const loadingEnvironmentDescriptor: EnvironmentDescriptor = {
 // lives in the task thread, not an agent run state (PAP-75).
 const HIDDEN_AGENT_STATUSES = new Set(["terminated", "pending_approval"]);
 
+/** Eval agents (ablated twins, the Eval Judge) run in the company but are not part of the team (#13). */
+function isEvalAgent(agent: { metadata?: unknown }): boolean {
+  const metadata = agent.metadata;
+  return typeof metadata === "object" && metadata !== null && "paperclipEval" in metadata;
+}
+
 function matchesFilter(status: string, tab: FilterTab): boolean {
   if (tab === "all") return true;
   if (tab === "active") return status === "active" || status === "running" || status === "idle";
@@ -90,7 +96,7 @@ function matchesSearch(agent: Pick<Agent, "name" | "role" | "title">, query: str
 export function filterAgents(agents: Agent[], tab: FilterTab, builtInAgentIds: Set<string>, query = ""): Agent[] {
   return agents
     .filter((a) => {
-      if (HIDDEN_AGENT_STATUSES.has(a.status) || !matchesSearch(a, query)) return false;
+      if (HIDDEN_AGENT_STATUSES.has(a.status) || isEvalAgent(a) || !matchesSearch(a, query)) return false;
       // The `builtin` filter keys on the built-in marker, not agent status.
       if (tab === "builtin") return builtInAgentIds.has(a.id);
       return matchesFilter(a.status, tab);

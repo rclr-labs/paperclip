@@ -1,3 +1,4 @@
+import { EVAL_AGENT_METADATA_KEY } from "../lib/eval-agent-metadata.js";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
 import { agents, approvals, companies, costEvents, heartbeatRuns, issues } from "@paperclipai/db";
@@ -41,7 +42,8 @@ export function dashboardService(db: Db) {
       const agentRows = await retryIdempotentDatabaseOperation(() => db
         .select({ status: agents.status, count: sql<number>`count(*)` })
         .from(agents)
-        .where(eq(agents.companyId, companyId))
+        // Eval agents (#13) are not part of the team's counts.
+        .where(and(eq(agents.companyId, companyId), sql`not (coalesce(${agents.metadata}, '{}'::jsonb) ? ${EVAL_AGENT_METADATA_KEY})`))
         .groupBy(agents.status));
 
       const taskRows = await retryIdempotentDatabaseOperation(() => db

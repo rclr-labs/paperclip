@@ -69,7 +69,7 @@ const manifest: PaperclipPluginManifestV1 = {
       enabled: {
         type: "boolean",
         title: "Enable in this company",
-        description: "Off by default. Eval runs hire eval agents (an ablated twin per agent and an Eval Judge) and spend agent budgets, so only companies that turn this on can import scenarios or queue runs.",
+        description: "Off by default. Eval runs hire eval agents (an ablated twin per agent and an Eval Judge) and spend from the monthly eval budget below, so only companies that turn this on can import scenarios or queue runs.",
         default: false,
       },
       headlessEnabled: {
@@ -93,6 +93,12 @@ const manifest: PaperclipPluginManifestV1 = {
         type: "number",
         title: "Budget per eval run (USD)",
         default: 5,
+      },
+      evalBudgetMonthlyUsd: {
+        type: "number",
+        title: "Monthly eval budget (USD)",
+        description: "Cap on all eval spend in this company per UTC month, separate from agent budgets. Eval agents get no budget of their own. A run stops at whatever is left.",
+        default: 50,
       },
     },
   },
