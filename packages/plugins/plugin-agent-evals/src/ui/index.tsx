@@ -103,6 +103,9 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
   const setPriority = usePluginAction("set-scenario-priority");
   const [selected, setSelected] = useState<string[]>([]);
   const [tier, setTier] = useState<"headless" | "heartbeat">("heartbeat");
+  // Blank = each scenario's own repeat/threshold; 5 / 0.8 is the statistical run the gate uses.
+  const [repeat, setRepeat] = useState("");
+  const [threshold, setThreshold] = useState("");
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,7 +134,11 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
     setBusy(true);
     setMessage(null);
     try {
-      await queueRun({ companyId, agentId, tier, scenarioIds: selected, confirmSpend: tier === "heartbeat" });
+      await queueRun({
+        companyId, agentId, tier, scenarioIds: selected, confirmSpend: tier === "heartbeat",
+        ...(repeat ? { repeat: Number(repeat) } : {}),
+        ...(threshold ? { threshold: Number(threshold) } : {}),
+      });
       setMessage("Queued. The run starts within 5 minutes.");
       setSelected([]);
       runs.refresh();
@@ -156,6 +163,14 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
               <option value="heartbeat">Heartbeat (real Paperclip run)</option>
               <option value="headless">Headless (claude -p)</option>
             </select>
+          </label>
+          <label className="flex items-center gap-2">
+            Repeat
+            <input className="w-16 rounded-md border border-border bg-background px-2 py-1" inputMode="numeric" placeholder="own" value={repeat} onChange={(e) => setRepeat(e.target.value.replace(/[^0-9]/g, ""))} />
+          </label>
+          <label className="flex items-center gap-2">
+            Threshold
+            <input className="w-16 rounded-md border border-border bg-background px-2 py-1" inputMode="decimal" placeholder="own" value={threshold} onChange={(e) => setThreshold(e.target.value.replace(/[^0-9.]/g, ""))} />
           </label>
         </div>
         {tier === "heartbeat" && (

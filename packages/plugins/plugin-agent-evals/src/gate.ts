@@ -13,6 +13,8 @@ import type { EvalRunRow } from "./store.js";
 
 /** Both arms, five times each, as agreed for the gate. */
 export const GATE_REPEAT = 5;
+/** Pass rate each arm must reach in a gate run (design review 2026-12-12). */
+export const GATE_THRESHOLD = 0.8;
 /** Spend cap for one gate run (USD); the monthly eval budget still applies. */
 export const GATE_MAX_DOLLARS = 25;
 
@@ -21,7 +23,7 @@ export type GateVerdict = "passed" | "regressed" | "inconclusive";
 interface GateStore {
   gateScenarios(companyId: string, agentId: string): Promise<string[]>;
   hasActiveGate(companyId: string, agentId: string): Promise<boolean>;
-  queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string }): Promise<void>;
+  queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string; threshold_override?: number | null; kind?: string }): Promise<void>;
   setVerdict(runId: string, verdict: GateVerdict, action: string | null): Promise<void>;
 }
 
@@ -56,6 +58,7 @@ export async function onAgentUpdated(ctx: GateCtx, store: GateStore, event: Plug
     target_company_id: companyId,
     scenario_ids: scenarios,
     repeat_override: GATE_REPEAT,
+    threshold_override: GATE_THRESHOLD,
     // Eval agents are hired on behalf of whoever changed the agent (#12).
     requested_by: event.actorType === "user" && event.actorId ? event.actorId : null,
     trigger: "gate",

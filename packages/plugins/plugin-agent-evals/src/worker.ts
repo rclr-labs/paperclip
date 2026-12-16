@@ -154,6 +154,7 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
     const agent = await ctx.agents.get(agentId, companyId);
     if (!agent) throw new Error("agent not found in this company");
     const repeat = typeof params.repeat === "number" && params.repeat >= 1 && params.repeat <= 20 ? Math.floor(params.repeat) : null;
+    const threshold = typeof params.threshold === "number" && params.threshold > 0 && params.threshold <= 1 ? params.threshold : null;
     const id = randomUUID();
     await store.queueRun({
       id,
@@ -163,6 +164,7 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
       target_company_id: targetCompanyId,
       scenario_ids: scenarioIds,
       repeat_override: repeat,
+      threshold_override: threshold,
       // The host's action context: { actor: { type, userId, agentId, runId }, companyId }.
       requested_by: (context as { actor?: { userId?: string | null } } | undefined)?.actor?.userId ?? null,
     });
@@ -192,6 +194,8 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
         target_company_id: last.target_company_id,
         scenario_ids: last.scenario_ids,
         repeat_override: last.repeat_override,
+        threshold_override: last.threshold_override == null ? null : Number(last.threshold_override),
+        kind: last.kind ?? "instruction",
         requested_by: "nightly",
         trigger: "nightly",
       });

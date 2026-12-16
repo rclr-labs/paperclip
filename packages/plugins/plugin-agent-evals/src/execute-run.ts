@@ -111,7 +111,8 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
     let capReached = false;
     for (const base of selected) {
       if (!base.tiers.includes(run.tier)) continue;
-      const scenario = run.repeat_override ? { ...base, repeat: run.repeat_override } : base;
+      const threshold = run.threshold_override == null ? base.threshold : Number(run.threshold_override);
+      const scenario = { ...base, repeat: run.repeat_override || base.repeat, threshold };
       // Skip what cannot finish inside the cap rather than paying for half a verdict (#15).
       const expected = (knownCost[scenario.id] ?? 0) * scenario.repeat * 2;
       if (capReached || spent >= maxDollars || spent + expected > maxDollars) {

@@ -16,6 +16,10 @@ export interface EvalRunRow {
   target_company_id: string;
   scenario_ids: string[];
   repeat_override: number | null;
+  /** Judge every scenario at this threshold instead of its own (gate: 0.8, #15). */
+  threshold_override?: number | string | null;
+  /** instruction (layer 1) | issue (layer 2), #23. */
+  kind?: string | null;
   status: RunStatus;
   error: string | null;
   spent_usd: string | number;
@@ -60,11 +64,11 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
         [companyId, scenarioId, yaml],
       );
     },
-    async queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string }): Promise<void> {
+    async queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string; threshold_override?: number | null; kind?: string }): Promise<void> {
       await ctx.db.execute(
-        `INSERT INTO ${t("eval_runs")} (id, company_id, agent_id, tier, target_company_id, scenario_ids, repeat_override, requested_by, trigger)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
-        [run.id, run.company_id, run.agent_id, run.tier, run.target_company_id, JSON.stringify(run.scenario_ids), run.repeat_override, run.requested_by, run.trigger ?? "manual"],
+        `INSERT INTO ${t("eval_runs")} (id, company_id, agent_id, tier, target_company_id, scenario_ids, repeat_override, requested_by, trigger, threshold_override, kind)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11)`,
+        [run.id, run.company_id, run.agent_id, run.tier, run.target_company_id, JSON.stringify(run.scenario_ids), run.repeat_override, run.requested_by, run.trigger ?? "manual", run.threshold_override ?? null, run.kind ?? "instruction"],
       );
     },
     /**
