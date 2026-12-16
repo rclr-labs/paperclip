@@ -90,6 +90,14 @@ describe("eval gate on agent changes (#14)", () => {
     expect(f.verdicts.map((v) => v.verdict)).toEqual(["passed", "inconclusive"]);
   });
 
+  it("does not count scenarios the cap left not run: passed when everything that ran passed, inconclusive when nothing ran (#15)", async () => {
+    const f = fakes();
+    const run = { id: "r1", company_id: COMPANY, agent_id: AGENT, trigger: "gate" };
+    expect(await concludeGate(f.ctx as never, f.store as never, run as never, [report("s-a", "admitted"), report("s-b", "not_run")])).toBe("passed");
+    expect(await concludeGate(f.ctx as never, f.store as never, run as never, [report("s-a", "not_run")])).toBe("inconclusive");
+    expect(f.paused).toEqual([]);
+  });
+
   it("does nothing for runs that are not gate runs", async () => {
     const f = fakes();
     const run = { id: "r1", company_id: COMPANY, agent_id: AGENT, trigger: "manual" };

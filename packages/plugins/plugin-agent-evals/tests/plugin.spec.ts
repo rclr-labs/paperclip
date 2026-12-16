@@ -65,6 +65,7 @@ describe("manifest and migrations against the host validators", () => {
     ["001_agent_evals.sql", 5], // 3 tables + 2 indexes
     ["002_eval_agents.sql", 2], // 1 table + 1 index
     ["003_eval_gate.sql", 3], // 3 columns
+    ["004_scenario_priority.sql", 1], // 1 table
   ])("hard-codes the namespace the host derives and %s passes migration validation", (file, count) => {
     expect(namespace).toBe("plugin_agent_evals_1a9341c5d7");
     const sql = readFileSync(path.resolve(here, "../migrations", file), "utf8");
@@ -100,6 +101,10 @@ describe("manifest and migrations against the host validators", () => {
     await store.evalAgents.find(COMPANY, "judge", "judge-v1", null, null);
     await store.evalAgents.save({ company_id: COMPANY, source_agent_id: AGENT, role: "judge", ablation: "judge-v1", source_digest: "judge-v1", eval_agent_id: AGENT, name: "n" });
     await store.evalAgents.remove(COMPANY, AGENT);
+    await store.scenarioPriority(COMPANY, AGENT);
+    await store.setScenarioPriority(COMPANY, AGENT, ["x", "y"]);
+    await store.costPerAttempt(COMPANY, AGENT);
+    await store.gateScenarios(COMPANY, AGENT);
     for (const q of rec.queries) expect(() => validatePluginRuntimeQuery(q, namespace)).not.toThrow();
     for (const e of rec.executes) expect(() => validatePluginRuntimeExecute(e, namespace)).not.toThrow();
   });
@@ -120,6 +125,15 @@ describe("queue-run guards", () => {
     return { harness, rec };
   }
   const base = { companyId: COMPANY, agentId: AGENT, tier: "heartbeat", scenarioIds: ["qa-restart-pass-on-new-criterion"] };
+
+  it("stores an agent's scenario priority order from the UI, only in a company that turned the plugin on (#15)", async () => {
+    const off = await setup({});
+    await expect(off.harness.performAction("set-scenario-priority", { companyId: COMPANY, agentId: AGENT, scenarioIds: ["b", "a"] })).rejects.toThrow(/not enabled/);
+    const { harness, rec } = await setup({ enabled: true });
+    await expect(harness.performAction("set-scenario-priority", { companyId: COMPANY, agentId: AGENT, scenarioIds: ["b", "a", "b", 3] })).resolves.toMatchObject({ ok: true, scenarioIds: ["b", "a"] });
+    expect(rec.executes.some((sql) => sql.includes("scenario_priorities"))).toBe(true);
+    await expect(harness.getData("scenario-priority", { companyId: COMPANY, agentId: AGENT })).resolves.toEqual({ scenarioIds: [] });
+  });
 
   it("stays inert in a company that has not turned it on: no imports, no runs", async () => {
     const { harness, rec } = await setup({});

@@ -31,7 +31,15 @@ const resultLine = (text: string, cost: number) =>
  * particular getRuntime is refused, as the host refuses it to any plugin that
  * does not own the agent's lifecycle.
  */
-function fakeHost(opts: { requiresApproval: boolean; config?: Record<string, unknown>; spentThisMonth?: number }) {
+function fakeHost(opts: {
+  requiresApproval: boolean;
+  config?: Record<string, unknown>;
+  spentThisMonth?: number;
+  scenarios?: string[];
+  priority?: string[];
+  costPerAttempt?: Record<string, number>;
+}) {
+  const saved: Array<{ scenarioId: string; admission: string }> = [];
   const finished: Array<{ status: string; spent: number; error: string | null }> = [];
   const issues: Array<Record<string, unknown>> = [];
   const status = new Map<string, string>([[AGENT, "idle"]]);
@@ -40,9 +48,14 @@ function fakeHost(opts: { requiresApproval: boolean; config?: Record<string, unk
   const cloneInputs: Array<Record<string, unknown>> = [];
   const registry: Array<Record<string, unknown>> = [];
   const store = {
-    listCompanyScenarios: async () => [{ scenario_id: "s-verdict", yaml: SCENARIO }],
+    listCompanyScenarios: async () =>
+      (opts.scenarios ?? ["s-verdict"]).map((id) => ({ scenario_id: id, yaml: SCENARIO.replace("id: s-verdict", `id: ${id}`) })),
     spentThisMonth: async () => opts.spentThisMonth ?? 0,
-    saveResult: async () => undefined,
+    scenarioPriority: async () => opts.priority ?? [],
+    costPerAttempt: async () => opts.costPerAttempt ?? {},
+    saveResult: async (_runId: string, report: { scenarioId: string; admission: string }) => {
+      saved.push({ scenarioId: report.scenarioId, admission: report.admission });
+    },
     finishRun: async (_id: string, s: string, spent: number, error: string | null) => {
       finished.push({ status: s, spent, error });
     },
@@ -113,7 +126,7 @@ function fakeHost(opts: { requiresApproval: boolean; config?: Record<string, unk
     requested_by: "board-user-1", created_at: "", started_at: null, finished_at: null,
   };
   const waitForIssueRun = async (issueId: string) => ({ status: "succeeded" as const, error: null, runId: `run-${issueId}` });
-  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs };
+  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs, saved };
 }
 
 const emptyBundledDir = () => mkdtempSync(path.join(tmpdir(), "evals-bundled-"));
@@ -181,5 +194,37 @@ describe("eval budget and eval agents (#13)", () => {
     await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
     expect(h.finished[0]!.spent).toBeGreaterThan(0);
     expect(h.finished[0]!.spent).toBeLessThan(0.2);
+  });
+});
+
+describe("scenario priority and the run cap (#15)", () => {
+  // Per scenario: 'with' $0.10 + ablated $0.10; the twin fails the hard check, so the judge only grades 'with' ($0.01).
+  const twoScenarios = (over: Parameters<typeof fakeHost>[0]) => {
+    const h = fakeHost({ scenarios: ["s-a", "s-b"], ...over });
+    return { h, run: { ...h.run, scenario_ids: ["s-a", "s-b"] } };
+  };
+
+  it("runs the agent's scenarios in its priority order, unprioritized ones last", async () => {
+    const { h, run } = twoScenarios({ requiresApproval: false, priority: ["s-b"] });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, run, emptyBundledDir());
+    expect(h.saved.map((r) => r.scenarioId)).toEqual(["s-b", "s-a"]);
+    expect(String(h.issues[0]!.title)).toContain("s-b");
+  });
+
+  it("records a scenario the cap cut half-way as not run, never as inconclusive, and still completes the run", async () => {
+    const { h, run } = twoScenarios({ requiresApproval: false, priority: ["s-b", "s-a"], config: { maxDollarsPerRun: 0.25 } });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, run, emptyBundledDir());
+    expect(h.saved).toEqual([{ scenarioId: "s-b", admission: "admitted" }, { scenarioId: "s-a", admission: "not_run" }]);
+    expect(h.finished).toEqual([expect.objectContaining({ status: "completed", error: null })]);
+  });
+
+  it("skips a scenario whose known cost does not fit what is left, without spending on it", async () => {
+    const { h, run } = twoScenarios({
+      requiresApproval: false, priority: ["s-b", "s-a"], config: { maxDollarsPerRun: 0.25 }, costPerAttempt: { "s-a": 0.1 },
+    });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, run, emptyBundledDir());
+    expect(h.saved).toEqual([{ scenarioId: "s-b", admission: "admitted" }, { scenarioId: "s-a", admission: "not_run" }]);
+    expect(h.issues.some((i) => String(i.title).includes("s-a"))).toBe(false);
+    expect(h.finished[0]!.spent).toBeCloseTo(0.21, 5);
   });
 });
