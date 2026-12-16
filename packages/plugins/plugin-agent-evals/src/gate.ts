@@ -7,8 +7,11 @@ import type { EvalRunRow } from "./store.js";
  * Regression gate (#14): when an agent's instructions, skills or config change,
  * re-run the scenarios it was admitted on. Plugins cannot block an update (they
  * only see agent.updated after it is applied), so the gate acts afterwards: a
- * regressed scenario pauses the agent. Restoring the previous revision needs a
- * host capability that does not exist yet; until then, pause and notify.
+ * regressed scenario pauses the agent. Each run records the instruction entry
+ * it judged; on a regression the agent panel offers the last good entry back
+ * ("Restore last good instructions"), saved by the signed-in user through the
+ * host's own API — no new host capability (decision 2026-12-16). The user then
+ * resumes the agent.
  */
 
 /** Both arms, five times each, as agreed for the gate. */
@@ -23,6 +26,7 @@ export type GateVerdict = "passed" | "regressed" | "inconclusive";
 interface GateStore {
   gateScenarios(companyId: string, agentId: string): Promise<string[]>;
   hasActiveGate(companyId: string, agentId: string): Promise<boolean>;
+  lastGoodSnapshot(companyId: string, agentId: string, before?: string): Promise<{ hash: string } | null>;
   queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string; threshold_override?: number | null; kind?: string }): Promise<void>;
   setVerdict(runId: string, verdict: GateVerdict, action: string | null): Promise<void>;
 }
@@ -47,6 +51,15 @@ export async function onAgentUpdated(ctx: GateCtx, store: GateStore, event: Plug
   if (!agent || isEvalAgent(agent as { metadata?: unknown })) return null;
   const scenarios = await store.gateScenarios(companyId, agentId);
   if (scenarios.length === 0) return null;
+  // A save that puts back the last good instructions (the Restore button) is not a change to gate.
+  const savedHash = (event.payload as { contentHash?: unknown } | undefined)?.contentHash;
+  if (typeof savedHash === "string" && savedHash) {
+    const lastGood = await store.lastGoodSnapshot(companyId, agentId);
+    if (lastGood?.hash === savedHash) {
+      ctx.logger.info("agent-evals: instructions restored to the last good version; gate not queued", { agentId });
+      return null;
+    }
+  }
   // Several edits in a row become one gate run; the run reads the agent as it is when it starts.
   if (await store.hasActiveGate(companyId, agentId)) return null;
   const id = randomUUID();
@@ -100,4 +113,36 @@ export async function concludeGate(
   }
   await store.setVerdict(run.id, verdict, action);
   return verdict;
+}
+
+export type GateRestore =
+  | { available: true; agentId: string; entryFile: string; content: string; hash: string; baseHash: string; fromRunId: string; fromRunAt: string }
+  | { available: false; reason: string };
+
+interface RestoreStore {
+  getRun(companyId: string, runId: string): Promise<(Pick<EvalRunRow, "id" | "agent_id" | "created_at" | "trigger" | "verdict" | "instructions_entry_file" | "instructions_hash">) | null>;
+  lastGoodSnapshot(companyId: string, agentId: string, before?: string): Promise<{ run_id: string; created_at: string; entry_file: string; content: string; hash: string } | null>;
+}
+
+/**
+ * What the Restore button of a regressed gate run would put back (#14): the
+ * newest good instructions older than that run. The base is what the gate
+ * judged, so the host refuses the save if someone edited them since.
+ */
+export async function gateRestore(store: RestoreStore, companyId: string, runId: string): Promise<GateRestore> {
+  const run = await store.getRun(companyId, runId);
+  if (!run) return { available: false, reason: "run not found" };
+  if (run.trigger !== "gate") return { available: false, reason: "not a gate run" };
+  if (run.verdict !== "regressed") return { available: false, reason: "the gate did not regress" };
+  if (!run.instructions_hash || !run.instructions_entry_file) {
+    return { available: false, reason: "the gate run recorded no instructions (runs before 2026-12-16 or an agent without an instruction file)" };
+  }
+  const good = await store.lastGoodSnapshot(companyId, run.agent_id, run.created_at);
+  if (!good) return { available: false, reason: "no earlier run recorded good instructions for this agent; edit them by hand in the Instructions tab" };
+  if (good.hash === run.instructions_hash) return { available: false, reason: "the gate judged the last good instructions already; the regression is not in the instruction entry" };
+  if (good.entry_file !== run.instructions_entry_file) return { available: false, reason: `the entry file changed (${good.entry_file} → ${run.instructions_entry_file}); restore by hand` };
+  return {
+    available: true, agentId: run.agent_id, entryFile: good.entry_file, content: good.content, hash: good.hash,
+    baseHash: run.instructions_hash, fromRunId: good.run_id, fromRunAt: good.created_at,
+  };
 }

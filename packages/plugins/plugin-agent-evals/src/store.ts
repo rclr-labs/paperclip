@@ -32,6 +32,10 @@ export interface EvalRunRow {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  /** #14: the instruction entry this run judged. */
+  instructions_entry_file?: string | null;
+  instructions_content?: string | null;
+  instructions_hash?: string | null;
 }
 
 export interface EvalResultRow {
@@ -138,6 +142,31 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
         [companyId, agentId],
       );
       return rows.length > 0;
+    },
+    async setInstructionSnapshot(runId: string, snapshot: { entryFile: string; content: string; hash: string }): Promise<void> {
+      await ctx.db.execute(
+        `UPDATE ${t("eval_runs")} SET instructions_entry_file = $2, instructions_content = $3, instructions_hash = $4 WHERE id = $1`,
+        [runId, snapshot.entryFile, snapshot.content, snapshot.hash],
+      );
+    },
+    /**
+     * The newest instructions known to be good (#14): from a completed
+     * instruction run that was not a gate, or a gate that passed. A gate that
+     * regressed or was inconclusive never counts. `before` limits it to runs
+     * older than a given run (the one that regressed).
+     */
+    async lastGoodSnapshot(companyId: string, agentId: string, before?: string): Promise<{ run_id: string; created_at: string; entry_file: string; content: string; hash: string } | null> {
+      const rows = await ctx.db.query<{ run_id: string; created_at: string; entry_file: string; content: string; hash: string }>(
+        `SELECT id AS run_id, created_at, instructions_entry_file AS entry_file, instructions_content AS content, instructions_hash AS hash
+         FROM ${t("eval_runs")}
+         WHERE company_id = $1 AND agent_id = $2 AND kind = 'instruction' AND status = 'completed'
+           AND instructions_hash IS NOT NULL AND instructions_content IS NOT NULL
+           AND (trigger IS DISTINCT FROM 'gate' OR verdict = 'passed')
+           AND ($3::timestamptz IS NULL OR created_at < $3::timestamptz)
+         ORDER BY created_at DESC LIMIT 1`,
+        [companyId, agentId, before ?? null],
+      );
+      return rows[0] ?? null;
     },
     async setVerdict(runId: string, verdict: string, action: string | null): Promise<void> {
       await ctx.db.execute(`UPDATE ${t("eval_runs")} SET verdict = $2, action_taken = $3 WHERE id = $1`, [runId, verdict, action]);

@@ -17,6 +17,7 @@ import { createHeartbeatExecutor, heartbeatTierAvailability, type WaitForIssueRu
 import { EVALS_PROJECT_KEY } from "./manifest.js";
 import { heartbeatAgentBundle, loadInstanceAgentBundle } from "./instance-bundle.js";
 import { loadScenarioCatalog } from "./scenarios.js";
+import { readInstructionSnapshot } from "./instruction-snapshot.js";
 import { executeIssueRun } from "./issue-evals/execute-issue-run.js";
 import { executeSampleRun } from "./issue-evals/sampler.js";
 import { orderByPriority, type EvalRunRow, type EvalStore } from "./store.js";
@@ -76,6 +77,9 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
 
     const source = await ctx.agents.get(run.agent_id, run.company_id);
     if (!source) throw new Error(`agent ${run.agent_id} not found in company ${run.company_id}`);
+    // What this run judges; a later regressed gate offers the last good one back (#14).
+    const snapshot = await readInstructionSnapshot(source as { adapterConfig?: Record<string, unknown> | null }).catch(() => null);
+    if (snapshot) await store.setInstructionSnapshot(run.id, snapshot);
     const bundle = run.tier === "heartbeat"
       ? heartbeatAgentBundle(source as unknown as Parameters<typeof heartbeatAgentBundle>[0])
       : await loadInstanceAgentBundle(ctx, run.agent_id, run.company_id);

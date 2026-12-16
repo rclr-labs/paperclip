@@ -3,6 +3,7 @@ import type { PluginDetailTabProps, PluginPageProps, PluginWidgetProps } from "@
 import { usePluginAction, usePluginData } from "@paperclipai/plugin-sdk/ui/hooks";
 import { moveInPriority } from "../priority.js";
 import { JACTO_ROLES } from "../roles.js";
+import { restoreInstructions } from "./restore.js";
 
 type TierState = { available: true } | { available: false; reason: string };
 
@@ -188,6 +189,50 @@ function RunResults({ companyId, runId }: { companyId: string; runId: string }) 
   );
 }
 
+type GateRestore =
+  | { available: true; agentId: string; entryFile: string; content: string; hash: string; baseHash: string; fromRunId: string; fromRunAt: string }
+  | { available: false; reason: string };
+
+/**
+ * On a regressed gate run: put back the last good instruction entry (#14). The
+ * save goes through the host's instruction API as the signed-in user; the gate
+ * recognises the restored content and does not run again. Resuming the agent
+ * stays a deliberate step on the agent page.
+ */
+function RestoreLastGood({ companyId, runId }: { companyId: string; runId: string }) {
+  const { data, loading, refresh } = usePluginData<GateRestore>("gate-restore", { companyId, runId });
+  const [state, setState] = useState<{ busy: boolean; message: string | null; error: boolean }>({ busy: false, message: null, error: false });
+  if (loading || !data) return null;
+  if (!data.available) return <p className="text-sm text-muted-foreground">Restore not offered: {data.reason}.</p>;
+  const restore = async () => {
+    const when = new Date(data.fromRunAt).toLocaleString();
+    if (!window.confirm(`Replace ${data.entryFile} with the version judged good on ${when}? The current text is overwritten.`)) return;
+    setState({ busy: true, message: null, error: false });
+    try {
+      const result = await restoreInstructions(window.fetch.bind(window), data);
+      setState(result.ok
+        ? { busy: false, message: `${data.entryFile} restored to the version of ${when}. Resume the agent when you are ready.`, error: false }
+        : { busy: false, message: result.message, error: true });
+      refresh();
+    } catch (err) {
+      setState({ busy: false, message: err instanceof Error ? err.message : String(err), error: true });
+    }
+  };
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border p-3">
+      <p className="text-sm text-foreground">
+        The agent was paused. Last good {data.entryFile}: judged on {new Date(data.fromRunAt).toLocaleString()}.
+      </p>
+      <div>
+        <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={state.busy} onClick={() => void restore()}>
+          {state.busy ? "Restoring…" : "Restore last good instructions"}
+        </button>
+      </div>
+      {state.message && <p className={`text-sm ${state.error ? "text-destructive" : "text-muted-foreground"}`}>{state.message}</p>}
+    </div>
+  );
+}
+
 function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: string }) {
   const overview = usePluginData<Overview>("overview", { companyId });
   const ready = overview.data?.enabled ? overview.data : undefined;
@@ -323,6 +368,7 @@ function AgentEvalPanel({ companyId, agentId }: { companyId: string; agentId: st
               <button type="button" className="text-left text-sm text-foreground hover:underline" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
                 {runLabel(r)}
               </button>
+              {openRun === r.id && r.trigger === "gate" && r.verdict === "regressed" && <RestoreLastGood companyId={companyId} runId={r.id} />}
               {openRun === r.id && <RunResults companyId={companyId} runId={r.id} />}
             </li>
           ))}

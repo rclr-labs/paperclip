@@ -1,4 +1,4 @@
-import { onAgentUpdated } from "./gate.js";
+import { onAgentUpdated, gateRestore } from "./gate.js";
 import { randomUUID } from "node:crypto";
 import { IssueCaseParseError, parseIssueCase, parseScenario, ScenarioParseError } from "@paperclipai/agent-evals-core";
 import { loadIssueCaseCatalog } from "./issue-cases.js";
@@ -117,6 +117,12 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
     const run = await store.getRun(companyId, requireString(params.runId, "runId"));
     if (!run) return { run: null, results: [] };
     return { run, results: await store.listResults(run.id) };
+  });
+
+  // #14: what the Restore button of a regressed gate run would put back.
+  ctx.data.register("gate-restore", async (params) => {
+    const companyId = requireString(params.companyId, "companyId");
+    return gateRestore(store, companyId, requireString(params.runId, "runId"));
   });
 
   ctx.data.register("scenario-priority", async (params) => {
