@@ -242,7 +242,8 @@ describe("heartbeat tier", () => {
       projectId: PROJECT,
       assigneeAgentId: AGENT,
       description: expect.stringContaining("Approve now."),
-      originKind: "plugin:paperclipai.plugin-agent-evals",
+      // Plugin-operation origin: hidden from issue lists, board and inbox by default (#13).
+      originKind: "plugin:paperclipai.plugin-agent-evals:operation:eval",
     });
     expect(created[0]).not.toHaveProperty("assigneeAdapterOverrides");
     expect(logsRead).toEqual(["run-of-issue-1"]);

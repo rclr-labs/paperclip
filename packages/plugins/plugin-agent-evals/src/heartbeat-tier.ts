@@ -171,7 +171,8 @@ export async function readWholeRunLog(runs: Pick<RunsClient, "readLog">, runId: 
   throw new Error(`run log for ${runId} exceeded ${MAX_RUN_LOG_PAGES} pages`);
 }
 
-export const EVAL_ISSUE_ORIGIN = "plugin:paperclipai.plugin-agent-evals" as const;
+/** Plugin-operation origin: the host hides these issues from default issue lists, the board and the inbox (#13). */
+export const EVAL_ISSUE_ORIGIN = "plugin:paperclipai.plugin-agent-evals:operation:eval" as const;
 
 export interface HeartbeatTierInput {
   readonly ctx: PluginContext;
