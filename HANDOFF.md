@@ -27,26 +27,40 @@ master needs PR #10 first — decision recorded in the Radar
   counts, Agents page, evals picker leave eval agents out; plugin setting
   `evalBudgetMonthlyUsd` (default 50) refuses/caps runs.
 
-## Not deployed yet. Deploy notes
-- Build/deploy on `agentes` (shared with takograf, iaos-dsh, janus): check
-  `df -h` first; old `~/evals-rebuild.sh` / `~/evals-bluegreen.sh` lived on the
-  deleted VM — find or recreate. Tag the running `paperclip:upstream` as
-  rollback before replacing.
-- After deploy: set `metadata.paperclipEval` on existing eval agents listed in
-  the plugin's `eval_agents` table (the "… Copy" agents) and terminate the two
-  stuck originals `499f8e91…`, `c406a5b1…`.
+- #14 (core `28280a7ba1` + plugin `5c54d156de`): instruction/skill edits
+  (`agent.instructions_*`, `agent.skills_synced`) now reach plugins as
+  `agent.updated` with `payload.sourceAction`. Plugin `src/gate.ts`: queues a
+  gate run (heartbeat, both arms, repeat 5, $25 cap inside the monthly eval
+  budget, on behalf of the editor) of the agent's admitted scenarios (latest
+  non-gate heartbeat result per scenario); skips plugin-made changes, eval
+  agents, and when a gate is already queued/running. Regressed → pause agent +
+  activity log; verdict stored on the run (migration `003_eval_gate.sql`:
+  `trigger`, `verdict`, `action_taken`). **Auto-restore is NOT done**: versioned
+  instruction entries refuse bundle replacement (`INSTRUCTION_REVISION_REQUIRED`
+  in `server/src/services/agent-instructions.ts`), so restore needs a host
+  capability built on the canonical revision API. Follow-up.
 
-## Next
-1. #14 gate. Findings: instruction edits log `agent.instructions_file_updated`,
-   `agent.instructions_bundle_updated`, `agent.instructions_file_deleted`,
-   `agent.skills_synced` — none reach plugins (only `agent.updated` is a plugin
-   event; map lives in `server/src/services/activity-log.ts`
-   `ACTIVITY_ACTION_TO_PLUGIN_EVENT`). Details carry no revision ids. Plan:
-   forward those actions as `agent.updated` (payload keeps details + action),
-   plugin keeps a last-good snapshot (instructions files + desired skills) per
-   agent after a passing gate, and restores it on `regressed` through a new
-   SDK capability; skip events from actorType `plugin` and eval agents.
-2. #15, #23, then layer 2 (#17–#21). #17 needs Rafael to pick issues.
+## Not deployed yet — deploy is the next step
+- Nothing from #12/#13/#14 is in production. Production = agentes VM,
+  compose `/opt/paperclip-lab/compose/upstream.yml` + `agentes.override.yml`,
+  project `pc-upstream`, image `paperclip:upstream` (66df4ebc9b16, 3 weeks old,
+  16.5 GB). `/opt/paperclip-lab/build-imagens.sh` builds images; the old
+  `~/evals-bluegreen.sh` lived on the deleted VM — recreate blue/green
+  (green on 3102 with `HEARTBEAT_SCHEDULER_ENABLED=false`, health check, retag,
+  `compose up`). Disk: 106 GB free. VM is shared with takograf, iaos-dsh, janus.
+- Tag `paperclip:upstream` as `paperclip:upstream-rollback-<date>` first.
+- After deploy: set `metadata.paperclipEval` on eval agents listed in the
+  plugin's `eval_agents` table (the "… Copy" agents); terminate the stuck
+  originals `499f8e91…`, `c406a5b1…`; then a cheap single-scenario gate check
+  (edit QA instructions trivially, watch a gate run queue).
+
+## Next after deploy
+1. #15: per-agent scenario priority (edit in UI) + `not run` for scenarios cut
+   by the cap (today a capped attempt errors → scenario `inconclusive`). Then
+   re-run the 11 Jacto scenarios at repeat 5 (~$50; after deploy).
+2. #23 UI split (runs already carry `trigger`/`verdict`; add `kind`).
+3. Layer 2 #17–#21. #17 needs Rafael to pick the real issues.
+4. #14 follow-up: auto-restore capability.
 
 ## Traps
 - `window.confirm` is refused by Claude's browser pane: set
