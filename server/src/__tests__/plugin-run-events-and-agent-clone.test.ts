@@ -26,6 +26,8 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { buildHostServices } from "../services/plugin-host-services.js";
+import { agentService } from "../services/agents.js";
+import { dashboardService } from "../services/dashboard.js";
 import { agentInstructionsService } from "../services/agent-instructions.js";
 import { REDACTED_EVENT_VALUE } from "../redaction.js";
 import { getRunLogStore } from "../services/run-log-store.js";
@@ -606,5 +608,29 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
       responsibleUserId: "user-outsider",
     })).rejects.toThrow(/not an active human member/);
     expect(await db.select().from(agents).where(eq(agents.companyId, companyId))).toHaveLength(1);
+  });
+  // Eval agents (ablated twins, the Eval Judge) live in the agent's own company
+  // but must not read as part of the team (#13).
+  it("marks an eval clone, keeps it off the org chart and the dashboard agent counts, and gives it no budget of its own", async () => {
+    const companyId = await seedCompany();
+    const sourceId = await seedAgent(companyId, { budgetMonthlyCents: 5_000 });
+
+    const result = await hostServices().agents.clone({
+      agentId: sourceId,
+      sourceCompanyId: companyId,
+      targetCompanyId: companyId,
+      purpose: "eval",
+    });
+
+    expect(result.agent.metadata).toMatchObject({ paperclipEval: { pluginKey: PLUGIN_KEY } });
+    expect(result.agent.budgetMonthlyCents).toBe(0);
+    expect(await db.select().from(budgetPolicies).where(eq(budgetPolicies.scopeId, result.agent.id))).toHaveLength(0);
+
+    const org = await agentService(db).orgForCompany(companyId);
+    expect(org.map((node) => node.id)).toEqual([sourceId]);
+
+    const summary = await dashboardService(db).summary(companyId);
+    const total = Object.values(summary.agents as Record<string, number>).reduce((a, b) => a + b, 0);
+    expect(total).toBe(1);
   });
 });
