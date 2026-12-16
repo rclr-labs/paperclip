@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,7 @@ const resultLine = (text: string, cost: number) =>
  */
 function fakeHost(opts: {
   requiresApproval: boolean;
+  instructionsRootPath?: string;
   config?: Record<string, unknown>;
   spentThisMonth?: number;
   scenarios?: string[];
@@ -48,7 +49,11 @@ function fakeHost(opts: {
   let clones = 0;
   const cloneInputs: Array<Record<string, unknown>> = [];
   const registry: Array<Record<string, unknown>> = [];
+  const snapshots: Array<{ runId: string; snapshot: unknown }> = [];
   const store = {
+    setInstructionSnapshot: async (runId: string, snapshot: unknown) => {
+      snapshots.push({ runId, snapshot });
+    },
     listCompanyScenarios: async () =>
       (opts.scenarios ?? ["s-verdict"]).map((id) => ({ scenario_id: id, yaml: SCENARIO.replace("id: s-verdict", `id: ${id}`) })),
     spentThisMonth: async () => opts.spentThisMonth ?? 0,
@@ -90,6 +95,7 @@ function fakeHost(opts: {
                 model: "claude-opus-5-5",
                 instructionsBundleMode: "managed",
                 instructionsEntryFile: "AGENTS.md",
+                ...(opts.instructionsRootPath ? { instructionsRootPath: opts.instructionsRootPath } : {}),
                 paperclipSkillSync: { desiredSkills: [`company/${COMPANY}/release-checklist`, `company/${COMPANY}/style-guide`] },
               },
             }
@@ -128,7 +134,7 @@ function fakeHost(opts: {
     requested_by: "board-user-1", created_at: "", started_at: null, finished_at: null,
   };
   const waitForIssueRun = async (issueId: string) => ({ status: "succeeded" as const, error: null, runId: `run-${issueId}` });
-  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs, saved, thresholds };
+  return { ctx, store, run, finished, issues, status, waitForIssueRun, cloneInputs, saved, thresholds, snapshots };
 }
 
 const emptyBundledDir = () => mkdtempSync(path.join(tmpdir(), "evals-bundled-"));
@@ -234,5 +240,23 @@ describe("scenario priority and the run cap (#15)", () => {
     expect(h.saved).toEqual([{ scenarioId: "s-b", admission: "admitted" }, { scenarioId: "s-a", admission: "not_run" }]);
     expect(h.issues.some((i) => String(i.title).includes("s-a"))).toBe(false);
     expect(h.finished[0]!.spent).toBeCloseTo(0.21, 5);
+  });
+});
+
+describe("instruction snapshot for the gate's Restore button (#14)", () => {
+  it("records the entry the run judged, so a later regression can offer it back", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "evals-instructions-"));
+    writeFileSync(path.join(root, "AGENTS.md"), "# QA\nReject without evidence.\n");
+    const h = fakeHost({ requiresApproval: false, instructionsRootPath: root });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.snapshots).toEqual([{ runId: "r1", snapshot: { entryFile: "AGENTS.md", content: "# QA\nReject without evidence.\n", hash: expect.stringMatching(/^[a-f0-9]{64}$/) } }]);
+    expect(h.finished[0]!.status).toBe("completed");
+  });
+
+  it("still runs when the instructions cannot be read; it just records nothing", async () => {
+    const h = fakeHost({ requiresApproval: false });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.snapshots).toEqual([]);
+    expect(h.finished[0]!.status).toBe("completed");
   });
 });

@@ -68,6 +68,7 @@ describe("manifest and migrations against the host validators", () => {
     ["004_scenario_priority.sql", 1], // 1 table
     ["005_run_kind_threshold.sql", 2], // 2 columns
     ["006_issue_cases.sql", 1], // 1 table
+    ["007_instruction_snapshot.sql", 3], // 3 columns
   ])("hard-codes the namespace the host derives and %s passes migration validation", (file, count) => {
     expect(namespace).toBe("plugin_agent_evals_1a9341c5d7");
     const sql = readFileSync(path.resolve(here, "../migrations", file), "utf8");
@@ -115,6 +116,9 @@ describe("manifest and migrations against the host validators", () => {
     await store.sampleSpentSince(COMPANY, new Date());
     await store.sampleScores(COMPANY);
     await store.sampleScores(COMPANY, AGENT);
+    await store.setInstructionSnapshot("r", { entryFile: "AGENTS.md", content: "c", hash: "h" });
+    await store.lastGoodSnapshot(COMPANY, AGENT);
+    await store.lastGoodSnapshot(COMPANY, AGENT, "2026-12-16T12:00:00Z");
     for (const q of rec.queries) expect(() => validatePluginRuntimeQuery(q, namespace)).not.toThrow();
     for (const e of rec.executes) expect(() => validatePluginRuntimeExecute(e, namespace)).not.toThrow();
   });
