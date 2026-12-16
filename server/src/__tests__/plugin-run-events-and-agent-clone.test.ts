@@ -28,6 +28,7 @@ import {
 import { buildHostServices } from "../services/plugin-host-services.js";
 import { agentService } from "../services/agents.js";
 import { dashboardService } from "../services/dashboard.js";
+import { persistActivity } from "../services/activity-log.js";
 import { agentInstructionsService } from "../services/agent-instructions.js";
 import { REDACTED_EVENT_VALUE } from "../redaction.js";
 import { getRunLogStore } from "../services/run-log-store.js";
@@ -632,5 +633,20 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
     const summary = await dashboardService(db).summary(companyId);
     const total = Object.values(summary.agents as Record<string, number>).reduce((a, b) => a + b, 0);
     expect(total).toBe(1);
+  });
+  // The eval gate (#14) reacts to an agent's instruction or skill change. Those
+  // edits log their own actions; plugins only see them as agent.updated.
+  it("forwards instruction and skill edits to plugins as agent.updated, naming the source action", async () => {
+    const companyId = await seedCompany();
+    const agentId = await seedAgent(companyId);
+    for (const action of ["agent.instructions_file_updated", "agent.instructions_bundle_updated", "agent.instructions_file_deleted", "agent.skills_synced"]) {
+      const { publication } = await persistActivity(db, {
+        companyId, actorType: "user", actorId: "user-1", action, entityType: "agent", entityId: agentId, details: { path: "AGENTS.md" },
+      });
+      expect(publication.pluginEvent).toMatchObject({
+        eventType: "agent.updated", entityId: agentId, actorType: "user",
+        payload: { sourceAction: action, path: "AGENTS.md" },
+      });
+    }
   });
 });
