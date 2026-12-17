@@ -11,7 +11,7 @@ AFK implementation, branch `evals/main` (worktree
 ## Production (agentes VM)
 - **Live since 2026-12-17 10:38 UTC: `a82b85d5ac`** (#14 Restore button, restored marking, migration 007). Before it: `4dc73b4419` (09:58), `a41594c608` (2026-12-17 09:39 UTC, server publishes instruction saves), `a7edd34fd0` (#18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
   Health: `curl 127.0.0.1:3101/api/health` shows the commit.
-- Rollback images: `paperclip:upstream-rollback-20261217-1037` (`4dc73b4419`), `paperclip:upstream-rollback-20261217-0958` (`a41594c608`), `…-0939` (`a7edd34fd0`), `paperclip:upstream-rollback-20261216-1309` (`44427d7540`), `…-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
+- Rollback images: `paperclip:upstream-rollback-20261217-1037` (`4dc73b4419`), `paperclip:upstream-rollback-20261217-0958` (`a41594c608`), `…-0939` (`a7edd34fd0`), `paperclip:upstream-rollback-20261216-1309` (`44427d7540`) (the 12-16 1218/1143 images were deleted 12-17 to free disk). A cold build needs ~35 GB free; run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
 - Blue/green script: `/opt/paperclip-lab/bluegreen-upstream.sh <image> <full-sha>`
   (copy in `deploy/agentes/bluegreen-upstream.sh`). Green on **3103** (3102 is
   `paperclip-lens`), heartbeat scheduler off, checks health+commit, plugin
