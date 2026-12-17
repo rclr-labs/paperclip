@@ -27,6 +27,7 @@ interface GateStore {
   gateScenarios(companyId: string, agentId: string): Promise<string[]>;
   hasActiveGate(companyId: string, agentId: string): Promise<boolean>;
   lastGoodSnapshot(companyId: string, agentId: string, before?: string): Promise<{ hash: string } | null>;
+  markGateRestored(companyId: string, agentId: string): Promise<void>;
   queueRun(run: Pick<EvalRunRow, "id" | "company_id" | "agent_id" | "tier" | "target_company_id" | "scenario_ids" | "repeat_override" | "requested_by"> & { trigger?: string; threshold_override?: number | null; kind?: string }): Promise<void>;
   setVerdict(runId: string, verdict: GateVerdict, action: string | null): Promise<void>;
 }
@@ -56,6 +57,8 @@ export async function onAgentUpdated(ctx: GateCtx, store: GateStore, event: Plug
   if (typeof savedHash === "string" && savedHash) {
     const lastGood = await store.lastGoodSnapshot(companyId, agentId);
     if (lastGood?.hash === savedHash) {
+      // The regressed gate run shows the rollback on the agent's Evals tab (#14).
+      await store.markGateRestored(companyId, agentId);
       ctx.logger.info("agent-evals: instructions restored to the last good version; gate not queued", { agentId });
       return null;
     }
@@ -120,7 +123,7 @@ export type GateRestore =
   | { available: false; reason: string };
 
 interface RestoreStore {
-  getRun(companyId: string, runId: string): Promise<(Pick<EvalRunRow, "id" | "agent_id" | "created_at" | "trigger" | "verdict" | "instructions_entry_file" | "instructions_hash">) | null>;
+  getRun(companyId: string, runId: string): Promise<(Pick<EvalRunRow, "id" | "agent_id" | "created_at" | "trigger" | "verdict" | "action_taken" | "instructions_entry_file" | "instructions_hash">) | null>;
   lastGoodSnapshot(companyId: string, agentId: string, before?: string): Promise<{ run_id: string; created_at: string; entry_file: string; content: string; hash: string } | null>;
 }
 
@@ -134,6 +137,7 @@ export async function gateRestore(store: RestoreStore, companyId: string, runId:
   if (!run) return { available: false, reason: "run not found" };
   if (run.trigger !== "gate") return { available: false, reason: "not a gate run" };
   if (run.verdict !== "regressed") return { available: false, reason: "the gate did not regress" };
+  if (run.action_taken?.includes("restored")) return { available: false, reason: "already restored to the last good instructions; resume the agent when ready" };
   if (!run.instructions_hash || !run.instructions_entry_file) {
     return { available: false, reason: "the gate run recorded no instructions (runs before 2026-12-16 or an agent without an instruction file)" };
   }

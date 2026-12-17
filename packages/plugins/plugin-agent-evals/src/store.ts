@@ -168,6 +168,15 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
       );
       return rows[0] ?? null;
     },
+    /** #14: the agent's latest regressed gate run reads "paused, restored" once its last good instructions are back. */
+    async markGateRestored(companyId: string, agentId: string): Promise<void> {
+      await ctx.db.execute(
+        `UPDATE ${t("eval_runs")} SET action_taken = 'paused, restored'
+         WHERE id = (SELECT id FROM ${t("eval_runs")} WHERE company_id = $1 AND agent_id = $2 AND trigger = 'gate' AND verdict = 'regressed'
+                     AND action_taken = 'paused' ORDER BY created_at DESC LIMIT 1)`,
+        [companyId, agentId],
+      );
+    },
     async setVerdict(runId: string, verdict: string, action: string | null): Promise<void> {
       await ctx.db.execute(`UPDATE ${t("eval_runs")} SET verdict = $2, action_taken = $3 WHERE id = $1`, [runId, verdict, action]);
     },
