@@ -9,9 +9,9 @@ AFK implementation, branch `evals/main` (worktree
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
 ## Production (agentes VM)
-- **Live since 2026-12-17: `4dc73b4419`** (#14 Restore button + migration 007). Before it: `a41594c608` (2026-12-17 09:39 UTC, server publishes instruction saves), `a7edd34fd0` (#18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
+- **Live since 2026-12-17 10:38 UTC: `a82b85d5ac`** (#14 Restore button, restored marking, migration 007). Before it: `4dc73b4419` (09:58), `a41594c608` (2026-12-17 09:39 UTC, server publishes instruction saves), `a7edd34fd0` (#18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
   Health: `curl 127.0.0.1:3101/api/health` shows the commit.
-- Rollback images: `paperclip:upstream-rollback-20261217-0958` (`a41594c608`), `…-0939` (`a7edd34fd0`), `paperclip:upstream-rollback-20261216-1309` (`44427d7540`), `…-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
+- Rollback images: `paperclip:upstream-rollback-20261217-1037` (`4dc73b4419`), `paperclip:upstream-rollback-20261217-0958` (`a41594c608`), `…-0939` (`a7edd34fd0`), `paperclip:upstream-rollback-20261216-1309` (`44427d7540`), `…-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
 - Blue/green script: `/opt/paperclip-lab/bluegreen-upstream.sh <image> <full-sha>`
   (copy in `deploy/agentes/bluegreen-upstream.sh`). Green on **3103** (3102 is
   `paperclip-lens`), heartbeat scheduler off, checks health+commit, plugin
@@ -90,9 +90,14 @@ AFK implementation, branch `evals/main` (worktree
   ran"). The gate skips a save whose `contentHash` equals the last good hash, so a restore never queues
   another $25 run. The user resumes the agent by hand. Runs before 007 have no snapshot: the first
   regression after deploy can say "no earlier run recorded good instructions" until a run completes.
+  `a82b85d5ac` (red `4b599508c5`): a restore marks the regressed gate run `paused, restored` (visible in
+  the run line on the agent tab) and the button is no longer offered for it.
 - **#17:** 11 replay cases (recommended column) **imported as company cases in Hub-Inovação-Jacto**
   (`plugin_agent_evals_1a9341c5d7.issue_cases`, ids `replay-hub-*`). Rafael: **no git copy anywhere**
-  (rclr-labs/paperclip is public). Generated from each issue as it was at start; base commit = ekos-demo
+  (rclr-labs/paperclip is public). **The `issue_cases` rows are the source of truth** (export with
+  `SELECT case_id, yaml …`). One project per base, `ekos-replay-<sha7>`, so no replay can see another
+  case's answer; their clones are built at `/paperclip/fixtures/ekos-replay-<sha7>` (no remote, history
+  only up to the base; checked with `git log --all`). Generated from each issue as it was at start; base commit = ekos-demo
   state the work started from (`0ced47b`, `b4faef7`, `2985a44`, `00a5656`, `338c219`). Fix cases inline
   (base64) the acceptance test written from the spec at the time; QA cases must catch the defect put
   back; reviews/docs must leave the code unchanged; HUB-74 expects `blocked`. "Replay rules" in every
@@ -117,9 +122,9 @@ AFK implementation, branch `evals/main` (worktree
 4. **Layer 2 live needs**: instance setting `enableIsolatedWorkspaces` on, and a
    HUB project **`issue-evals-fixture`** whose primary workspace path is
    `/paperclip/fixtures/issue-evals-fixture` (fixture repo, built in the container
-   after deploy). Real replays also need an `ekos-demo` clone under `/paperclip/` as that project's
-   primary workspace, **with no origin remote and only main fetched** (QA/review bases `b4faef7`,
-   `2985a44`, `338c219` fetched by SHA) so agents cannot read later fixes.
+   after deploy). #17 replays need 5 HUB projects `ekos-replay-0ced47b`, `-00a5656`, `-b4faef7`,
+   `-2985a44`, `-338c219`, each with primary workspace path `/paperclip/fixtures/ekos-replay-<sha7>`
+   (clones already built, owned by `node`).
 5. **Budget**: the nightly sampler and the Jacto re-run share `evalBudgetMonthlyUsd`
    (default $50) — raise it with both in mind.
 
@@ -130,12 +135,12 @@ AFK implementation, branch `evals/main` (worktree
 2. #14 live check: edit QA instructions trivially, watch a gate run queue; on a regression check the
    Restore button, then close #14.
 3. Jacto re-run at 5/0.8 (#15), then close #15.
-4. #17: prepare the ekos-demo replay clone, queue the 11 `replay-hub-*` cases; decide the uncovered
+4. #17: create the 5 `ekos-replay-*` projects, queue the 11 `replay-hub-*` cases; decide the uncovered
    roles (synthetic only, or other sources), then close #17.
 
 ## Traps
 - **rclr-labs/paperclip is PUBLIC.** Never commit HUB/Jacto content (issue text, specs, replay
-  cases). Generators and drafts stay in the session scratchpad; cases live only in Paperclip.
+  cases). Cases live only in Paperclip (`issue_cases` rows); never draft them inside the repo.
 - The server runs as uid `node`: build the fixture with `docker exec -u node pc-upstream-server-1 node /app/packages/plugins/plugin-agent-evals/scripts/build-issue-fixture.mjs /paperclip/fixtures/issue-evals-fixture` (as root, git worktree adds fail).
 - Rebuild the fixture with `scripts/build-issue-fixture.mjs`; it must print `270ba69e…` or every synthetic case's base commit misses.
 - `window.confirm` is refused by Claude's browser pane: set
