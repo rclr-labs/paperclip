@@ -9,9 +9,9 @@ AFK implementation, branch `evals/main` (worktree
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
 ## Production (agentes VM)
-- **Live since 2026-12-16 13:10 UTC: `a7edd34fd0`** (adds #18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
+- **Live since 2026-12-17: `4dc73b4419`** (#14 Restore button + migration 007). Before it: `a41594c608` (2026-12-17 09:39 UTC, server publishes instruction saves), `a7edd34fd0` (#18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
   Health: `curl 127.0.0.1:3101/api/health` shows the commit.
-- Rollback images: `paperclip:upstream-rollback-20261216-1309` (`44427d7540`), `…-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
+- Rollback images: `paperclip:upstream-rollback-20261217-0958` (`a41594c608`), `…-0939` (`a7edd34fd0`), `paperclip:upstream-rollback-20261216-1309` (`44427d7540`), `…-1218` (`29455a929a`), `…-1143` (`9bd5ca28b2`). Run `sudo docker builder prune -af` after builds: five builds filled the disk to 91%.
 - Blue/green script: `/opt/paperclip-lab/bluegreen-upstream.sh <image> <full-sha>`
   (copy in `deploy/agentes/bluegreen-upstream.sh`). Green on **3103** (3102 is
   `paperclip-lens`), heartbeat scheduler off, checks health+commit, plugin
@@ -76,62 +76,32 @@ AFK implementation, branch `evals/main` (worktree
   `pendencias/rclr-paperclip-evals-auto-restore` (host only lets a plugin reset
   agents it manages). Also: the gate does not record the pre-change revision id yet.
 
-## Session 3 (2026-12-16) — Rafael's decisions, partly applied
-Radar answers (status resolvida, **aplicada still false** — set `aplicada: true` + `aplicada_em` only after deploy):
-- `rclr-paperclip-evals-auto-restore`: pause + "Restore" button as the signed-in user, no new host capability.
-- `rclr-paperclip-evals-replay-candidates`: take the recommended column of
-  `doc/plans/2026-12-16-evals-replay-candidates.md` as is.
-- #11: stay on the upstream-322fa6b6 line, don't merge #10.
-
-**Done, pushed, NOT deployed:** `a41594c608` fix(server): canonical entry saves
-(`instructionRevisions.commit`) and managed file saves (`agentFileStore.write`)
-inserted `agent.files_updated` inside their transaction and never published it,
-so **the live gate never fires on a versioned agent's instruction edit**. Now mapped
-to `agent.updated` and published after commit (changed saves only; run-directory
-`apply` syncs deliberately unpublished — each would queue a $25 gate run).
-Red-then-green in `server/src/__tests__/agent-instruction-revisions.test.ts`; 279
-server tests green in the touched suites.
-
-**Why the restore button cannot use `/instructions-bundle/restore`:** upstream no
-longer stores revisions for new saves (history is empty; revision ids are content
-tokens; restore only serves pre-upgrade rows). So "restore previous revision" =
-save the last-known-good entry content back through the canonical content API.
-
-**#14 plugin side — next, red first:**
-1. Migration `007`: `eval_runs` + `instructions_entry_file`, `instructions_content`,
-   `instructions_hash` (update the migration-count test in `tests/plugin.spec.ts`).
-2. In `execute-run.ts` after `ctx.agents.get`: snapshot the entry — `ctx.agents.getRuntime`
-   gives `instructionsRootPath`/`instructionsEntryFile`; read **raw bytes** with fs
-   (like `instance-bundle.ts`), hash = sha256(bytes) (= server `contentHash`, BOM
-   included); content = `bytes.toString("utf8")`; fallback `instructionsEntryContent`.
-3. Store `setInstructionSnapshot`, `lastGoodSnapshot(companyId, agentId, beforeCreatedAt?)`:
-   latest completed instruction run with a hash and (`trigger <> 'gate'` or
-   `verdict = 'passed'`). Add both to the store SQL test.
-4. Gate loop guard in `onAgentUpdated`: skip (and log) when `payload.contentHash`
-   equals the last-good hash — the button's save arrives as actorType user, source
-   `board`, so the plugin-actor guard does not catch it. Test in `tests/gate.spec.ts`
-   (add `lastGoodSnapshot` to the fakes).
-5. Data `gate-restore` {companyId, runId} → last-good snapshot before that run, or
-   `{available:false, reason}`.
-6. UI on a regressed gate run: "Restore last good instructions" → `window.confirm` →
-   `GET /api/agents/:id/instructions-bundle/file?path=<entry>&companyId=…` (take
-   `revision.id`), then `PUT /api/agents/:id/instructions-bundle/file?companyId=…`
-   `{path, content, baseRevisionId}` (`credentials: "include"`; plugin UI is loaded by
-   dynamic import into the host page, so same-origin fetch works). Conflict
-   (409 `INSTRUCTION_REVISION_CONFLICT`) → "instructions changed since the gate ran".
-   Then the user resumes the agent.
-
-**#17 — next:** clone https://github.com/rclr-labs/ekos-demo on the Mac; per recommended
-issue read title/description/started_at/completed_at from the HUB DB (read-only, as in
-session 2) and `git rev-list -1 --before=<started_at> main` (check it predates the
-issue's first commit). Cases are client data: store them as **company** cases
-(import via the Evals page / `import-issue-case`), not in the bundled `issue-cases/`.
-Keep YAML drafts under `doc/plans/evals-replay-cases/`. Blocked, no YAML: HUB-21 (no
-project/repo), HUB-84 (live HML env), HUB-32 (needs a browser on agentes) — say so in
-the doc and on #17.
-
-Then: build + blue/green deploy (disk first; prune after), comment #14/#17, Radar
-`aplicada: true`.
+## Session 3–4 (2026-12-16/17) — Rafael's decisions applied
+- **Deployed `a41594c608`** (fix(server): canonical entry saves and managed file saves publish
+  `agent.updated` after commit, so the gate sees instruction edits). Rollback image
+  `paperclip:upstream-rollback-20261217-0939`.
+- **#14 (red `314d583bc0`, green `7ee17bea1b`), deployed in `4dc73b4419`:** each instruction run
+  records the entry it judged (migration 007: `instructions_entry_file/_content/_hash`), read from the
+  agent record's `adapterConfig.instructionsRootPath` + entry (**`getRuntime` is forbidden for agents the
+  plugin does not own**). A regressed gate run shows **Restore last good instructions** on the agent's
+  Evals tab: data `gate-restore` gives the newest good snapshot older than that run (non-gate completed
+  run, or a gate that passed); the button PUTs `/api/agents/:id/instructions-bundle/file`
+  `{path, content, baseHash = hash the gate judged}` as the signed-in user (409 → "changed since the gate
+  ran"). The gate skips a save whose `contentHash` equals the last good hash, so a restore never queues
+  another $25 run. The user resumes the agent by hand. Runs before 007 have no snapshot: the first
+  regression after deploy can say "no earlier run recorded good instructions" until a run completes.
+- **#17:** 11 replay cases (recommended column) **imported as company cases in Hub-Inovação-Jacto**
+  (`plugin_agent_evals_1a9341c5d7.issue_cases`, ids `replay-hub-*`). Rafael: **no git copy anywhere**
+  (rclr-labs/paperclip is public). Generated from each issue as it was at start; base commit = ekos-demo
+  state the work started from (`0ced47b`, `b4faef7`, `2985a44`, `00a5656`, `338c219`). Fix cases inline
+  (base64) the acceptance test written from the spec at the time; QA cases must catch the defect put
+  back; reviews/docs must leave the code unchanged; HUB-74 expects `blocked`. "Replay rules" in every
+  description: no real issues/PRs/pushes/fetch/HML/secrets. Verified on a local clone (fail at base, pass
+  at the historical fix). HUB-67 lacks the swagger attachment (210 KB). Not covered: mobile, embedded
+  (no completed issue), backend HUB-21 (no repo), api-functional HUB-84 (live HML), e2e HUB-32 (browser).
+- **Leak, closed:** `a7b5f71460` pushed HUB issue text to the public fork for ~4 min (2026-12-16
+  17:52–17:56 -03), force-pushed away, 0 forks, no secret values. Rafael: nothing more. Guard test
+  `tests/no-client-data.spec.ts` fails if a replay case is ever tracked.
 
 ## Waiting on Rafael (Radar pendências)
 1. **Sign in to Paperclip in Claude's browser pane** (the session cannot enter
@@ -143,11 +113,13 @@ Then: build + blue/green deploy (disk first; prune after), comment #14/#17, Rada
    `maxDollarsPerRun` (default 5) and `evalBudgetMonthlyUsd` (default 50;
    $0 spent this month at deploy). Queue from the agent panel with Repeat 5,
    Threshold 0.8. Then set each role's priority order (#15 acceptance).
-3. **#17**: pick replay issues from the candidate doc (Radar `rclr-paperclip-evals-replay-candidates`).
+3. **#17 live replays**: need item 4 plus the ekos-demo clone below.
 4. **Layer 2 live needs**: instance setting `enableIsolatedWorkspaces` on, and a
    HUB project **`issue-evals-fixture`** whose primary workspace path is
    `/paperclip/fixtures/issue-evals-fixture` (fixture repo, built in the container
-   after deploy). Real replays also need a local `ekos-demo` clone under `/paperclip/`.
+   after deploy). Real replays also need an `ekos-demo` clone under `/paperclip/` as that project's
+   primary workspace, **with no origin remote and only main fetched** (QA/review bases `b4faef7`,
+   `2985a44`, `338c219` fetched by SHA) so agents cannot read later fixes.
 5. **Budget**: the nightly sampler and the Jacto re-run share `evalBudgetMonthlyUsd`
    (default $50) — raise it with both in mind.
 
@@ -155,12 +127,15 @@ Then: build + blue/green deploy (disk first; prune after), comment #14/#17, Rada
 1. After Rafael signs in: create project `issue-evals-fixture`, turn on
    `enableIsolatedWorkspaces`, queue one synthetic issue run per role from the
    Evals page; then close #18/#19/#23 with the evidence.
-2. Jacto re-run at 5/0.8 (#15), then close #15.
-3. #17: turn the picked issues into replay cases (form on the Evals page).
-4. #14: implement whatever the auto-restore decision says (record the gate's
-   pre-change revision id first; restores must not re-queue the gate).
+2. #14 live check: edit QA instructions trivially, watch a gate run queue; on a regression check the
+   Restore button, then close #14.
+3. Jacto re-run at 5/0.8 (#15), then close #15.
+4. #17: prepare the ekos-demo replay clone, queue the 11 `replay-hub-*` cases; decide the uncovered
+   roles (synthetic only, or other sources), then close #17.
 
 ## Traps
+- **rclr-labs/paperclip is PUBLIC.** Never commit HUB/Jacto content (issue text, specs, replay
+  cases). Generators and drafts stay in the session scratchpad; cases live only in Paperclip.
 - The server runs as uid `node`: build the fixture with `docker exec -u node pc-upstream-server-1 node /app/packages/plugins/plugin-agent-evals/scripts/build-issue-fixture.mjs /paperclip/fixtures/issue-evals-fixture` (as root, git worktree adds fail).
 - Rebuild the fixture with `scripts/build-issue-fixture.mjs`; it must print `270ba69e…` or every synthetic case's base commit misses.
 - `window.confirm` is refused by Claude's browser pane: set
