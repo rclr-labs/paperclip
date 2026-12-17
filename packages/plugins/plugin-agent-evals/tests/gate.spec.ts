@@ -10,6 +10,7 @@ function fakes(opts: { enabled?: boolean; gateScenarios?: string[]; activeGate?:
   const verdicts: Array<{ runId: string; verdict: string; action: string | null }> = [];
   const paused: string[] = [];
   const logged: Array<Record<string, unknown>> = [];
+  const restored: Array<[string, string]> = [];
   const ctx = {
     config: { get: async () => ({ enabled: opts.enabled ?? true }) },
     agents: {
@@ -25,6 +26,7 @@ function fakes(opts: { enabled?: boolean; gateScenarios?: string[]; activeGate?:
     gateScenarios: async () => opts.gateScenarios ?? ["s-a", "s-b"],
     hasActiveGate: async () => opts.activeGate ?? false,
     lastGoodSnapshot: async () => opts.lastGood ?? null,
+    markGateRestored: async (companyId: string, agentId: string) => { restored.push([companyId, agentId]); },
     queueRun: async (run: Record<string, unknown>) => {
       queued.push(run);
     },
@@ -32,7 +34,7 @@ function fakes(opts: { enabled?: boolean; gateScenarios?: string[]; activeGate?:
       verdicts.push({ runId, verdict, action });
     },
   };
-  return { ctx, store, queued, verdicts, paused, logged };
+  return { ctx, store, queued, verdicts, paused, logged, restored };
 }
 
 const event = (over: Record<string, unknown> = {}) => ({
@@ -119,6 +121,8 @@ describe("restoring the last good instructions after a regression (#14)", () => 
     const f = fakes({ lastGood: { hash: GOOD } });
     await onAgentUpdated(f.ctx as never, f.store as never, event({ payload: { sourceAction: "agent.files_updated", path: "AGENTS.md", contentHash: GOOD, source: "board" } }) as never);
     expect(f.queued).toEqual([]);
+    // The regressed gate run now reads "paused, restored" on the agent's Evals tab.
+    expect(f.restored).toEqual([[COMPANY, AGENT]]);
   });
 
   it("still gates any other instruction save", async () => {
@@ -159,6 +163,7 @@ describe("restoring the last good instructions after a regression (#14)", () => 
       [run(), null, /no earlier run recorded good instructions/],
       [run(), { ...good, hash: BAD }, /already/],
       [run(), { ...good, entry_file: "ROLE.md" }, /entry file changed/],
+      [run({ action_taken: "paused, restored" }), good, /already restored/],
     ];
     for (const [gateRun, last, reason] of cases) {
       expect(await gateRestore(restoreStore(gateRun, last) as never, COMPANY, "gate-1")).toEqual({ available: false, reason: expect.stringMatching(reason) });

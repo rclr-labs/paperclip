@@ -118,6 +118,7 @@ describe("manifest and migrations against the host validators", () => {
     await store.sampleScores(COMPANY, AGENT);
     await store.setInstructionSnapshot("r", { entryFile: "AGENTS.md", content: "c", hash: "h" });
     await store.lastGoodSnapshot(COMPANY, AGENT);
+    await store.markGateRestored(COMPANY, AGENT);
     await store.lastGoodSnapshot(COMPANY, AGENT, "2026-12-16T12:00:00Z");
     for (const q of rec.queries) expect(() => validatePluginRuntimeQuery(q, namespace)).not.toThrow();
     for (const e of rec.executes) expect(() => validatePluginRuntimeExecute(e, namespace)).not.toThrow();
