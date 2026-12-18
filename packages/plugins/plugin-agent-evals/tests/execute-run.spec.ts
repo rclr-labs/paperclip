@@ -39,6 +39,7 @@ function fakeHost(opts: {
   scenarios?: string[];
   priority?: string[];
   costPerAttempt?: Record<string, number>;
+  runtimeConfig?: Record<string, unknown>;
 }) {
   const saved: Array<{ scenarioId: string; admission: string }> = [];
   const thresholds: number[] = [];
@@ -91,6 +92,7 @@ function fakeHost(opts: {
               name: names.get(id),
               status: status.get(id),
               adapterType: "claude_local",
+              ...(id === AGENT && opts.runtimeConfig ? { runtimeConfig: opts.runtimeConfig } : {}),
               adapterConfig: {
                 model: "claude-opus-5-5",
                 instructionsBundleMode: "managed",
@@ -124,7 +126,8 @@ function fakeHost(opts: {
         if (String(issue.title).includes("judge")) {
           return { content: resultLine('{"verdicts":[{"criterion_index":0,"passed":true,"reason":"r","quote":"q"}]}', 0.01) };
         }
-        return { content: resultLine(issue.assigneeAgentId === AGENT ? "VERDICT: REJECT" : "VERDICT: APPROVE", 0.1) };
+        const withArm = issue.assigneeAgentId === AGENT || String(names.get(String(issue.assigneeAgentId))).endsWith(" · replay");
+        return { content: resultLine(withArm ? "VERDICT: REJECT" : "VERDICT: APPROVE", 0.1) };
       },
     },
   };
@@ -176,6 +179,38 @@ describe("executeRun on the heartbeat tier", () => {
     await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, nightly, emptyBundledDir());
     expect(h.issues.length).toBeGreaterThan(0);
     expect(h.issues.every((i) => i.actor === undefined)).toBe(true);
+  });
+});
+
+// An agent on one person's own subscription cannot run an eval issue for the
+// board user who queued it ("This credential is not shared with the responsible
+// user"). Its 'with' arm runs on its replay twin, a full eval copy the host puts
+// on the team's shared subscription; the agent itself is never touched.
+describe("agent on a personal subscription", () => {
+  const delegated = { aiConnection: { provider: "anthropic", method: "subscription", mode: "delegated",
+    connectionId: "55555555-5555-4555-8555-555555555555", grantId: "66666666-6666-4666-8666-666666666666" } };
+
+  it("runs the 'with' arm on the agent's full eval copy instead of the agent", async () => {
+    const h = fakeHost({ requiresApproval: false, runtimeConfig: delegated });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.finished).toEqual([{ status: "completed", spent: expect.any(Number), error: null }]);
+    expect(h.issues.map((i) => i.assigneeAgentId)).not.toContain(AGENT);
+    expect(h.cloneInputs.map((c) => c.name)).toContain("eval · QA Engineer · replay");
+    expect(h.saved).toEqual([{ scenarioId: "s-verdict", admission: "admitted" }]);
+  });
+
+  it("lists the copy among the hires the board must approve", async () => {
+    const h = fakeHost({ requiresApproval: true, runtimeConfig: delegated });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.finished[0]!.error).toContain('"eval · QA Engineer · replay"');
+    expect(h.issues).toEqual([]);
+  });
+
+  it("keeps running the 'with' arm on the agent itself when it is on a shared subscription", async () => {
+    const h = fakeHost({ requiresApproval: false, runtimeConfig: { aiConnection: { ...delegated.aiConnection, mode: "shared" } } });
+    await executeRun(h.ctx as never, h.store as never, h.waitForIssueRun, h.run, emptyBundledDir());
+    expect(h.issues.map((i) => i.assigneeAgentId)).toContain(AGENT);
+    expect(h.cloneInputs.map((c) => c.name)).not.toContain("eval · QA Engineer · replay");
   });
 });
 
