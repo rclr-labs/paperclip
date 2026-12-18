@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@paperclipai/db";
+import { aiConnectionBindingSchema, type AiConnectionBinding } from "@paperclipai/shared";
 import { companies, companySkills } from "@paperclipai/db";
 import type {
   Agent,
@@ -12,6 +13,7 @@ import { logActivity } from "./activity-log.js";
 import { createAgentLifecycle } from "./agent-lifecycle.js";
 import { agentInstructionsBundleMode, agentInstructionsService } from "./agent-instructions.js";
 import { agentService } from "./agents.js";
+import { aiConnectionService } from "./ai-connections.js";
 import { approvalService } from "./approvals.js";
 import { budgetService } from "./budgets.js";
 import { notFound, unprocessable } from "../errors.js";
@@ -202,6 +204,33 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
     return { adapterConfig, runtimeConfig, defaultEnvironmentId, dropped };
   }
 
+  /**
+   * A delegated binding is one person's own subscription, and a hire never
+   * inherits one (see defaultAiConnectionForHire). An eval copy runs for the
+   * user who queued the eval, so it gets the team's shared subscription that
+   * user can use, or else that user's own default for the provider.
+   */
+  async function replaceDelegatedConnection(
+    config: { runtimeConfig: Record<string, unknown>; dropped: string[] },
+    companyId: string,
+    responsibleUserId: string | null,
+  ) {
+    const parsed = aiConnectionBindingSchema.safeParse(config.runtimeConfig.aiConnection);
+    if (!parsed.success || parsed.data.mode !== "delegated") return;
+    const { provider, method } = parsed.data;
+    const shared = responsibleUserId
+      ? (await aiConnectionService(db).list(companyId, responsibleUserId))
+        .filter((c) => c.ownership === "shared" && c.provider === provider && c.method === method
+          && c.status !== "revoked" && c.status !== "expired")
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0]
+      : undefined;
+    const binding: AiConnectionBinding = shared
+      ? { provider, method, mode: "shared", connectionId: shared.id, grantId: shared.grantId }
+      : { provider, method, mode: "responsible_user" };
+    config.runtimeConfig.aiConnection = binding;
+    config.dropped.push("runtimeConfig.aiConnection (personal subscription)");
+  }
+
   async function clone(input: PluginAgentCloneInput): Promise<PluginAgentCloneResult> {
     const source = await agentSvc.getById(input.agentId) as Agent | null;
     if (!source || source.companyId !== input.sourceCompanyId) throw notFound("Agent not found");
@@ -217,6 +246,7 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
     const requiresApproval = company.requireBoardApprovalForNewAgents;
     const name = nonEmptyString(input.name) ?? source.name;
     const isEval = input.purpose === "eval";
+    if (isEval) await replaceDelegatedConnection(config, input.targetCompanyId, input.responsibleUserId ?? null);
 
     let created = await lifecycle.requestHire(input.targetCompanyId, {
       id: cloneId,

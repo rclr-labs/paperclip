@@ -98,12 +98,12 @@ export async function executeRun(ctx: PluginContext, store: EvalStore, waitForIs
       const actorUserId = run.requested_by && run.requested_by !== "nightly" ? run.requested_by : undefined;
       evalAgents = createEvalAgents({ ctx, registry: store.evalAgents, companyId: run.company_id, responsibleUserId: actorUserId });
       const heartbeatScenarios = selected.filter((s) => s.tiers.includes("heartbeat"));
-      const twins = await resolveEvalAgents(evalAgents, run.agent_id, source.name, bundle, heartbeatScenarios);
+      const twins = await resolveEvalAgents(evalAgents, run.agent_id, source.name, bundle, heartbeatScenarios, onPersonalSubscription(source));
       const issueInput = { ctx, waitForIssueRun, companyId: run.company_id, projectId: project.projectId, actorUserId };
       execute = createHeartbeatExecutor({
         ...issueInput,
         agentFor: async (arm, scenario) => {
-          if (arm.id === "with") return run.agent_id;
+          if (arm.id === "with") return twins.withArm ?? run.agent_id;
           const twin = twins.ablated.get(scenario.id);
           if (!twin) throw new Error(`no ablated twin resolved for scenario ${scenario.id}`);
           return twin;
@@ -182,9 +182,11 @@ async function resolveEvalAgents(
   agentName: string,
   bundle: ReturnType<typeof heartbeatAgentBundle>,
   scenarios: readonly EvalScenario[],
-): Promise<{ ablated: Map<string, string>; judge: string | null }> {
+  copyForWithArm: boolean,
+): Promise<{ ablated: Map<string, string>; judge: string | null; withArm: string | null }> {
   const ablated = new Map<string, string>();
   let judge: string | null = null;
+  let withArm: string | null = null;
   const pending: string[] = [];
   const attempt = async (resolve: () => Promise<string>, onReady: (id: string) => void) => {
     try {
@@ -194,6 +196,9 @@ async function resolveEvalAgents(
       else throw err;
     }
   };
+  if (copyForWithArm) {
+    await attempt(() => evalAgents.replayTwin(agentId, agentName, bundle), (id) => { withArm = id; });
+  }
   for (const scenario of scenarios) {
     await attempt(() => evalAgents.ablatedTwin(agentId, agentName, bundle, scenario), (id) => ablated.set(scenario.id, id));
   }
@@ -204,5 +209,16 @@ async function resolveEvalAgents(
     const names = [...new Set(pending)].map((n) => `"${n}"`).join(", ");
     throw new Error(`awaiting board approval for the eval agent(s) ${names}: approve the hire(s) in Approvals, then queue the run again`);
   }
-  return { ablated, judge };
+  return { ablated, judge, withArm };
+}
+
+/**
+ * An agent bound to one person's own subscription cannot run an eval issue for
+ * the board user who queued it (the host refuses: "This credential is not
+ * shared with the responsible user"). Its 'with' arm then runs on its full eval
+ * copy, which the host hires on the team's shared subscription.
+ */
+function onPersonalSubscription(agent: unknown): boolean {
+  const binding = (agent as { runtimeConfig?: { aiConnection?: { mode?: unknown } } | null }).runtimeConfig?.aiConnection;
+  return binding?.mode === "delegated";
 }
