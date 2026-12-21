@@ -8,37 +8,53 @@ AFK implementation, branch `evals/main` (worktree
 `/Users/rafaelnc/apps/paperclip-wt/evals-main`). Fork master needs PR #10 first
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
-## START HERE — state on 2026-12-21 (supersedes "Production", "Waiting on Rafael" and "Next" below)
-**Code is built and deployed; the live checks are not done.** No layer-2 run has executed end to end yet.
-Live: `401dddf2f9` (2026-12-18 18:08 UTC), rollback image `paperclip:upstream-rollback-20261218-1807`.
+## START HERE — state on 2026-12-21 19:00 UTC (supersedes "Production", "Waiting on Rafael" and the last "Next" below)
+**Layer 2 works end to end.** Run `d1a60d75` (`synthetic-tech-lead-conflicting-requirements`) passed: $0.45
+($0.31 agent + judge), 1 min, 4 checks, 2/2 criteria. Worktree and branch were created, then removed (watched
+live every 5 s; `git worktree list` is back to `main` only).
+Live server is still `401dddf2f9`. **Head `6bf5f6fe08` has 4 fixes that are pushed but NOT deployed.**
 
-Done 2026-12-17/18:
-- Rafael approved **$200 total** for the live checks; spent so far $0.21. Plugin settings in HUB:
-  `maxDollarsPerRun` 60, `evalBudgetMonthlyUsd` 200 (shared with the nightly sampler).
-- Projects `issue-evals-fixture` and the 5 `ekos-replay-*` exist with their paths and "isolated task
-  checkouts" on; `enableIsolatedWorkspaces` was already on.
-- Defect fixed (red `21bf19af33`, `e176ab0e00`; green `401dddf2f9`): 7 agents use another member's personal
-  (`delegated`) subscription, so evals queued by Rafael failed with "This credential is not shared with the
-  responsible user". Eval clones now get the team's shared grant, and such an agent's `with` arm runs on
-  its `· replay` twin. Clone tests 24/24, plugin 121/121. Not yet proven by a live run.
-- The 11 `eval · <agent> · replay` twins are hired on the shared grant and approved. The issue runs queued on
-  12-18 all failed at $0 waiting for those approvals: **they must be queued again**.
+Fixed on 12-21 (each has a red commit first):
+- `25e43f5817` server: eval clones had no `tool_connection_installs` row for the shared Anthropic connection, so
+  the host refused them ("This connection is not permitted for this agent"), and all 12 twins failed the hire
+  check every minute from 12-18 on. **The 12 approved twins were repaired by hand** in Connectors → Rafael's
+  Anthropic → agents (27 agents now selected); all are `ready`. New clones need the deploy.
+- `35b1d814c4` gate: an `inconclusive` or `not_run` run no longer drops an admitted scenario from the gate.
+- `806266dea0` replay: the judge now sees files the agent left uncommitted.
+- `6bf5f6fe08` replay: scoring waits for the agent's run to end (HUB-92 went `done` 6 s before its run ended;
+  polling in that gap would score with $0 cost or half-written files).
+Tests: plugin 129/129, clone 27/27.
+
+Budget: $200 approved in total; December spend so far $0.66.
 
 Next, in order:
-1. Queue one cheap synthetic issue run (`synthetic-tech-lead-conflicting-requirements`, max $2) and check the
-   worktree is created and removed. Only then queue the rest: 11 `replay-hub-*` plus one synthetic per role.
-2. #14 on **Backend Engineer** (shared grant): its ablated twin was approved by Rafael's OK on 2026-12-21, so
-   nothing blocks it. Run `backend-entrega-sem-teste` once; it must come out `admitted`, or no gate queues.
-   Then make the trivial edit and follow the original gate check. Any further hire that is not one of the
-   approved twins needs a new OK.
-3. #15 at 5 / 0.8. HUB has only **5** company scenarios, the issue says 11: settle that before closing it.
-   Then set the priority orders.
-4. Comment on and close #14/#15/#17/#18/#19/#23 with run ids, verdicts and cost.
+1. **Deploy the head** (build on `ssh agentes` in `/opt/paperclip-lab/src-evals`, then the blue/green script). Disk
+   has 31 GB free and a cold build needs ~35: run `sudo docker builder prune -af` first. Deploy only while no eval
+   run is queued or running: a restart kills it.
+2. Queue the 11 `replay-hub-*` cases plus one synthetic per role on the matching agents (no new hires needed:
+   every replay twin's digest matches its agent). Tech Lead's synthetic is done. Case ceilings add up to ~$72. Runs
+   are serial, picked up every 5 min.
+3. #14 on **Backend Engineer**: run `backend-entrega-sem-teste` once (must be `admitted`), then the trivial edit, and
+   check the gate run (repeat 5, threshold 0.8, $25 cap). The edit changes the digest, so the gate run will ask to
+   hire a **new** ablated twin: that needs Rafael's OK. Restore only if it regresses; otherwise say it was not
+   exercised live, and revert the edit.
+4. #15 at 5 / 0.8, then the priority orders. **Ask Rafael first**, both in one go:
+   (a) HUB has 5 company scenarios, the issue says 11;
+   (b) Tech Lead, Test Basis Analyst and QA Automation Engineer have no ablated twin yet: 3 new hires. Quality
+   Orchestrator and Backend Engineer already have theirs.
+5. Comment on #14/#15/#17/#18/#19/#23 with run ids, verdicts and cost; close those whose criteria are met. #19's
+   criteria are met by `d1a60d75`; close it once its two fixes are deployed. For #23, the issue results view was
+   checked live; the agent tab and the replay form were not.
 
 New traps:
-- The gate reads admission from the **latest** non-gate run. Run `9f36d7e3` (Quality Orchestrator, credential
-  error) came out `inconclusive`, so that agent has no gated scenario until it is re-admitted. An errored
-  run removing a scenario from the gate is probably a defect; no issue filed yet.
+- `cost_ceiling_usd` does not stop a running case: it is only checked before the start and in the verdict.
+- In Connectors → permissions, each tick saves the whole list. Fast ticks overwrite each other: wait ~2.5 s between.
+- The log line `Agent lifecycle operation failed … unclassified` hides the reason on purpose. The check itself is
+  `server/src/services/agent-harness-verification.ts`.
+- `eval · Eval Judge` (`499f8e91`) and the old Quality Orchestrator ablated twin (`c406a5b1`) are stuck originals and
+  are not used; the registered ones are the two "… Copy" agents. Do not terminate the Copies.
+- Read-only helpers (`q.sh` SQL, `runs.sh`, `watch.sh` timeline) are in the side-session notes folder
+  `local_c1e1c9c0-23e4-4d22-9947-b58309097732`. They call each other by their old scratchpad path: fix `S=` first.
 - On agents with a `delegated` binding, each instruction edit changes the digest and needs new twin approvals
   before the gate can run.
 - That same failed run left the real Quality Orchestrator in status `error` (still so on 12-21).
