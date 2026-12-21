@@ -1,4 +1,5 @@
 import { unprocessable } from "../errors.js";
+import { assertSelectionMatchesPin } from "./company-pinned-environment.js";
 
 export async function assertEnvironmentSelectionForCompany(
   environmentsSvc: {
@@ -8,8 +9,10 @@ export async function assertEnvironmentSelectionForCompany(
       status?: string | null;
       config: Record<string, unknown> | null;
     } | null>;
+    /** Present on the real service; route-test mocks may omit it. */
+    getCompanyRequiredEnvironmentId?(companyId: string): Promise<string | null>;
   },
-  _companyId: string,
+  companyId: string,
   environmentId: string | null | undefined,
   options?: {
     allowedDrivers?: string[];
@@ -17,6 +20,9 @@ export async function assertEnvironmentSelectionForCompany(
   },
 ) {
   if (environmentId === undefined || environmentId === null) return;
+  if (typeof environmentsSvc.getCompanyRequiredEnvironmentId === "function") {
+    assertSelectionMatchesPin(await environmentsSvc.getCompanyRequiredEnvironmentId(companyId), environmentId);
+  }
   const environment = await environmentsSvc.getById(environmentId);
   if (!environment) {
     throw unprocessable("Environment not found.");

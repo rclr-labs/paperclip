@@ -20,6 +20,7 @@ import { aiConnectionService } from "./ai-connections.js";
 import { validateAiApiKey } from "./ai-api-key-test.js";
 import { probeCopilotExecutionTarget } from "./copilot-connection-probe.js";
 import type { PluginWorkerManager } from "./plugin-worker-manager.js";
+import { assertSelectionMatchesPin } from "./company-pinned-environment.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
 import { pluginEnvironmentRequiresAgent } from "./plugin-environment-driver.js";
 const asRecord = (value: unknown): Record<string, unknown> | null => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -44,6 +45,13 @@ export function agentEnvironmentTestService(db: Db, pluginWorkerManager?: Plugin
   // Resolve this before secrets or probes so a default remote environment can
   // never accidentally validate the account on the control-plane host.
   async function resolveAdapterTestEnvironmentId(companyId: string, environmentId: string | null | undefined, copilot = false) {
+    // A pinned company never probes anywhere but its pinned environment: a
+    // null selection would otherwise mean "probe on the control-plane host".
+    const companyPin = await environmentsSvc.getCompanyRequiredEnvironmentId(companyId);
+    if (companyPin) {
+      assertSelectionMatchesPin(companyPin, environmentId);
+      return companyPin;
+    }
     if (copilot && (await instanceSettings.getGeneral()).executionMode === "kubernetes") {
       const kubernetes = await environmentsSvc.findKubernetesEnvironment(companyId);
       if (!kubernetes) throw unprocessable("The Kubernetes execution environment is unavailable.", { code: "copilot_environment_unavailable" });
