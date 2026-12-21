@@ -1,6 +1,11 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseIssueCase } from "@paperclipai/agent-evals-core";
 import { replayIssueCase, type ReplayDeps } from "../src/issue-evals/replay.js";
+import { hostExec } from "../src/issue-evals/execute-issue-run.js";
 import { EVAL_ISSUE_ORIGIN } from "../src/heartbeat-tier.js";
 
 const COMPANY = "11111111-1111-4111-8111-111111111111";
@@ -127,6 +132,26 @@ describe("worktree replay runner (#19)", () => {
     expect(f.judged[0]).toContain("+ new criterion covered");
     expect(f.judged[0]).not.toContain("thanks");
     expect(f.commands.find((x) => x.command.startsWith("git diff"))?.command).toBe("git diff '3263d6b9a7' --");
+  });
+
+  it("shows the judge a new file the agent never committed", async () => {
+    const repo = mkdtempSync(path.join(tmpdir(), "replay-diff-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd: repo, encoding: "utf8" }).trim();
+      git("init", "-q");
+      writeFileSync(path.join(repo, "a.txt"), "base\n");
+      git("add", ".");
+      git("commit", "-qm", "base");
+      const base = git("rev-parse", "HEAD");
+      writeFileSync(path.join(repo, "adr.md"), "Decision: cache for one minute\n");
+      const f = fakes();
+      const fake = f.deps.exec;
+      const deps: ReplayDeps = { ...f.deps, exec: (command, cwd, ms) => (cwd === WORKTREE && command.startsWith("git") ? hostExec(command, repo, ms) : fake(command, cwd, ms)) };
+      await replayIssueCase(deps, { companyId: COMPANY, issueCase: { ...CASE, required_artifacts: [], repo: { ...CASE.repo, base_commit: base } }, agentId: TWIN });
+      expect(f.judged[0]).toContain("+Decision: cache for one minute");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("skips the judge when a deterministic check fails", async () => {
