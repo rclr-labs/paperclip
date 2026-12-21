@@ -33,6 +33,7 @@ const mockEnvironmentService = vi.hoisted(() => ({
   listBoundCompanyIds: vi.fn(async () => [] as string[]),
   findManagedSandboxEnvironment: vi.fn(async () => null as Record<string, unknown> | null),
   findKubernetesEnvironment: vi.fn(async () => null as Record<string, unknown> | null),
+  getCompanyRequiredEnvironmentId: vi.fn(async () => null as string | null),
 }));
 
 const mockReleaseRunLease = vi.hoisted(() => vi.fn(async () => undefined));
@@ -233,6 +234,7 @@ describe("agent test-environment route", () => {
     mockInstanceSettingsService.get.mockResolvedValue({ defaultEnvironmentId: null });
     mockInstanceSettingsService.getGeneral.mockResolvedValue({ censorUsernameInLogs: false, executionMode: "local" });
     mockEnvironmentService.findKubernetesEnvironment.mockResolvedValue(null);
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue(null);
     mockInstanceSettingsService.getExperimental.mockResolvedValue({ enableManagedSandboxOnly: false });
     mockEnvironmentService.findManagedSandboxEnvironment.mockResolvedValue(null);
     mockAccessService.decide.mockResolvedValue({
@@ -445,6 +447,33 @@ describe("agent test-environment route", () => {
       expect.any(Object),
     );
     expect(testEnvironmentSpy).toHaveBeenCalledWith(expect.objectContaining({ executionTarget: target }));
+  });
+
+  it("probes a pinned company on its pinned environment, never on the host", async () => {
+    const pinnedId = "11111111-1111-4111-8111-111111111111";
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue(pinnedId);
+    const target = { kind: "remote", transport: "sandbox", remoteCwd: "/workspace", providerKey: "daytona", runner: { execute: vi.fn() } };
+    mockResolveEnvironmentExecutionTarget.mockResolvedValue(target);
+    const app = await createApp();
+    const res = await request(app)
+      .post("/api/companies/company-1/adapters/external_test/test-environment")
+      .send({ environmentId: null });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockEnvironmentRuntime.acquireRunLease).toHaveBeenCalledWith(expect.objectContaining({
+      environment: expect.objectContaining({ id: pinnedId }),
+    }));
+    expect(testEnvironmentSpy).toHaveBeenCalledWith(expect.objectContaining({ executionTarget: target }));
+  });
+
+  it("refuses to probe a pinned company on another environment", async () => {
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue("99999999-9999-4999-8999-999999999999");
+    mockEnvironmentService.getById.mockResolvedValue({ id: "33333333-3333-4333-8333-333333333333", name: "Local", driver: "local", status: "active", config: {} });
+    const app = await createApp();
+    const res = await request(app)
+      .post("/api/companies/company-1/adapters/external_test/test-environment")
+      .send({ environmentId: "33333333-3333-4333-8333-333333333333" });
+    expect(res.status).toBe(422);
+    expect(testEnvironmentSpy).not.toHaveBeenCalled();
   });
 
   it("keeps an explicit local override ahead of the instance sandbox default", async () => {
