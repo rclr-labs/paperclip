@@ -8,6 +8,41 @@ AFK implementation, branch `evals/main` (worktree
 `/Users/rafaelnc/apps/paperclip-wt/evals-main`). Fork master needs PR #10 first
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
+## START HERE — state on 2026-12-21 (supersedes "Production", "Waiting on Rafael" and "Next" below)
+**Code is built and deployed; the live checks are not done.** No layer-2 run has executed end to end yet.
+Live: `401dddf2f9` (2026-12-18 18:08 UTC), rollback image `paperclip:upstream-rollback-20261218-1807`.
+
+Done 2026-12-17/18:
+- Rafael approved **$200 total** for the live checks; spent so far $0.21. Plugin settings in HUB:
+  `maxDollarsPerRun` 60, `evalBudgetMonthlyUsd` 200 (shared with the nightly sampler).
+- Projects `issue-evals-fixture` and the 5 `ekos-replay-*` exist with their paths and "isolated task
+  checkouts" on; `enableIsolatedWorkspaces` was already on.
+- Defect fixed (red `21bf19af33`, `e176ab0e00`; green `401dddf2f9`): 7 agents use another member's personal
+  (`delegated`) subscription, so evals queued by Rafael failed with "This credential is not shared with the
+  responsible user". Eval clones now get the team's shared grant, and such an agent's `with` arm runs on
+  its `· replay` twin. Clone tests 24/24, plugin 121/121. Not yet proven by a live run.
+- The 11 `eval · <agent> · replay` twins are hired on the shared grant and approved. The issue runs queued on
+  12-18 all failed at $0 waiting for those approvals: **they must be queued again**.
+
+Next, in order:
+1. Queue one cheap synthetic issue run (`synthetic-tech-lead-conflicting-requirements`, max $2) and check the
+   worktree is created and removed. Only then queue the rest: 11 `replay-hub-*` plus one synthetic per role.
+2. #14 on **Backend Engineer** (shared grant): Rafael must OK the pending hire `eval · Backend Engineer ·
+   without instructions + task-envelope` (he declined the question on 12-18 without an answer; his earlier OK
+   covered only `· replay` twins). Then run `backend-entrega-sem-teste` once; it must come out `admitted`, or
+   no gate queues. Then make the trivial edit and follow the original gate check.
+3. #15 at 5 / 0.8. HUB has only **5** company scenarios, the issue says 11: settle that before closing it.
+   Then set the priority orders.
+4. Comment on and close #14/#15/#17/#18/#19/#23 with run ids, verdicts and cost.
+
+New traps:
+- The gate reads admission from the **latest** non-gate run. Run `9f36d7e3` (Quality Orchestrator, credential
+  error) came out `inconclusive`, so that agent has no gated scenario until it is re-admitted. An errored
+  run removing a scenario from the gate is probably a defect; no issue filed yet.
+- On agents with a `delegated` binding, each instruction edit changes the digest and needs new twin approvals
+  before the gate can run.
+- That same failed run left the real Quality Orchestrator in status `error` (still so on 12-21).
+
 ## Production (agentes VM)
 - **Live since 2026-12-17 10:38 UTC: `a82b85d5ac`** (#14 Restore button, restored marking, migration 007). Before it: `4dc73b4419` (09:58), `a41594c608` (2026-12-17 09:39 UTC, server publishes instruction saves), `a7edd34fd0` (#18, #21, #23 rest). Fixture repo built at `/paperclip/fixtures/issue-evals-fixture` (HEAD `270ba69e…`, owned by `node`).
   Health: `curl 127.0.0.1:3101/api/health` shows the commit.
