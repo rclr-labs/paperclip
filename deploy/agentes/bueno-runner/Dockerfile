@@ -12,6 +12,7 @@ RUN apt-get update \
  && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force \
  && useradd --create-home --shell /bin/bash runner \
+ && usermod -p "*" runner \
  && mkdir -p /home/runner/work /home/runner/.ssh /etc/ssh/keys /run/sshd \
  && chown -R runner:runner /home/runner \
  && chmod 700 /home/runner/.ssh \
