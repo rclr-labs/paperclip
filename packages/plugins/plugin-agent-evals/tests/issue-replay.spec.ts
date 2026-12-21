@@ -154,6 +154,33 @@ describe("worktree replay runner (#19)", () => {
     }
   });
 
+  it("scores only after the agent's run has ended: agents close the issue while still running", async () => {
+    const f = fakes();
+    const issues = (f.deps.ctx as unknown as { issues: { summaries: { getOrchestration: () => Promise<{ runs: { status: string }[] }> } } }).issues;
+    const ended = issues.summaries.getOrchestration;
+    let reads = 0;
+    issues.summaries.getOrchestration = async () => {
+      const summary = await ended();
+      if (++reads <= 2) {
+        expect(f.commands).toEqual([]);
+        return { ...summary, runs: summary.runs.map((r) => ({ ...r, status: "running" })) };
+      }
+      return summary;
+    };
+    await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: CASE, agentId: TWIN });
+    expect(reads).toBeGreaterThan(2);
+    expect(f.commands).toContainEqual({ command: "pnpm test --run", cwd: WORKTREE });
+  });
+
+  it("does not wait forever for a run that never ends", async () => {
+    const f = fakes();
+    const issues = (f.deps.ctx as unknown as { issues: { summaries: { getOrchestration: () => Promise<{ runs: { status: string }[] }> } } }).issues;
+    const ended = issues.summaries.getOrchestration;
+    issues.summaries.getOrchestration = async () => { const s = await ended(); return { ...s, runs: s.runs.map((r) => ({ ...r, status: "running" })) }; };
+    const result = await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: { ...CASE, required_artifacts: [] }, agentId: TWIN });
+    expect(result.verdict.outcome).toBe("passed");
+  });
+
   it("skips the judge when a deterministic check fails", async () => {
     const f = fakes({ testExit: 1 });
     const result = await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: { ...CASE, required_artifacts: [] }, agentId: TWIN });
