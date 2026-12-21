@@ -8,6 +8,7 @@ import { preparePluginWorkspace, type WorkspaceWorkers } from "../plugin-workspa
 import { readWorkspaceProviderBinding } from "@paperclipai/shared";
 import { nativeExecutionUsesTaskWorkspace } from "./external-provider.js";
 import { readGitCacheRestoration } from "../git-workspace-restoration.js";
+import { readCompanyRequiredEnvironmentId } from "../company-pinned-environment.js";
 import { createHeartbeatPreparationTiming } from "./preparation-timing.js";
 import {
   resolveWorkspaceAfterLowTrustPreflight,
@@ -1183,6 +1184,26 @@ async function prepareHeartbeatWorkspaceLocked(db: Db, input: HeartbeatWorkspace
       "Execution allowlist denied the resolved environment; failing run",
     );
     throw new Error(allowlistDecision.reason);
+  }
+  // Defense-in-depth for the company pin: re-read it from the database and
+  // fail the run if the acquired environment is any other, whatever path
+  // selected it.
+  const companyRequiredEnvironmentId = await readCompanyRequiredEnvironmentId(db, agent.companyId);
+  if (companyRequiredEnvironmentId && selectedEnvironment.id !== companyRequiredEnvironmentId) {
+    logger.error(
+      {
+        runId: run.id,
+        issueId,
+        agentId: agent.id,
+        environmentId: selectedEnvironment.id,
+        requiredEnvironmentId: companyRequiredEnvironmentId,
+      },
+      "Acquired environment is not the company's pinned environment; failing run",
+    );
+    throw new Error(
+      `Company is pinned to execution environment ${companyRequiredEnvironmentId}; ` +
+        `refusing to run on environment ${selectedEnvironment.id}.`,
+    );
   }
   let activeEnvironmentLease = {
     environment: acquiredEnvironment.environment,
