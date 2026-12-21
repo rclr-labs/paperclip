@@ -27,10 +27,10 @@ Done 2026-12-17/18:
 Next, in order:
 1. Queue one cheap synthetic issue run (`synthetic-tech-lead-conflicting-requirements`, max $2) and check the
    worktree is created and removed. Only then queue the rest: 11 `replay-hub-*` plus one synthetic per role.
-2. #14 on **Backend Engineer** (shared grant): Rafael must OK the pending hire `eval · Backend Engineer ·
-   without instructions + task-envelope` (he declined the question on 12-18 without an answer; his earlier OK
-   covered only `· replay` twins). Then run `backend-entrega-sem-teste` once; it must come out `admitted`, or
-   no gate queues. Then make the trivial edit and follow the original gate check.
+2. #14 on **Backend Engineer** (shared grant): its ablated twin was approved by Rafael's OK on 2026-12-21, so
+   nothing blocks it. Run `backend-entrega-sem-teste` once; it must come out `admitted`, or no gate queues.
+   Then make the trivial edit and follow the original gate check. Any further hire that is not one of the
+   approved twins needs a new OK.
 3. #15 at 5 / 0.8. HUB has only **5** company scenarios, the issue says 11: settle that before closing it.
    Then set the priority orders.
 4. Comment on and close #14/#15/#17/#18/#19/#23 with run ids, verdicts and cost.
