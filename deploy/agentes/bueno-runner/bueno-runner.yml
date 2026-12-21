@@ -1,0 +1,37 @@
+# SSH runner for the BuenoNetworks org (pinned execution environment).
+#
+#   docker compose -p pc-bueno-runner -f bueno-runner.yml up -d
+#
+# Isolation by construction:
+# - no /paperclip volume (pc-upstream_paperclip-data is NOT mounted);
+# - only on its own network pc-bueno-runner, NOT on pc-upstream_default, so the
+#   database (pc-upstream-db-1) is unreachable;
+# - no published port: only the Paperclip server, which also joins
+#   pc-bueno-runner (agentes.override.yml), reaches sshd at bueno-runner:22.
+# Outbound internet stays open (api.anthropic.com).
+services:
+  runner:
+    # Pinned tag, never `build:` (same rule as the server images).
+    image: paperclip-bueno-runner:${BUENO_RUNNER_TAG:?set BUENO_RUNNER_TAG}
+    container_name: bueno-runner
+    hostname: bueno-runner
+    restart: unless-stopped
+    mem_limit: 4g
+    pids_limit: 1024
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      bueno:
+        aliases: [bueno-runner]
+    volumes:
+      - work:/home/runner/work
+      - hostkeys:/etc/ssh/keys
+      - /etc/paperclip-lab/bueno-runner/authorized_keys:/etc/ssh/authorized_keys:ro
+
+networks:
+  bueno:
+    name: pc-bueno-runner
+
+volumes:
+  work:
+  hostkeys:
