@@ -16,7 +16,7 @@ import { agentService } from "./agents.js";
 import { aiConnectionService } from "./ai-connections.js";
 import { approvalService } from "./approvals.js";
 import { budgetService } from "./budgets.js";
-import { notFound, unprocessable } from "../errors.js";
+import { HttpError, notFound, unprocessable } from "../errors.js";
 import { EVAL_AGENT_METADATA_KEY } from "../lib/eval-agent-metadata.js";
 
 /**
@@ -231,6 +231,29 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
     config.dropped.push("runtimeConfig.aiConnection (personal subscription)");
   }
 
+  /**
+   * The connection an eval copy must be permitted on to pass the host's hire
+   * check and run. A copy never gains access: the source agent itself must be
+   * allowed to use that connection for the requesting user.
+   */
+  async function connectionInstallFor(source: Agent, runtimeConfig: Record<string, unknown>, companyId: string, responsibleUserId: string | null) {
+    const parsed = aiConnectionBindingSchema.safeParse(runtimeConfig.aiConnection);
+    if (!parsed.success || !responsibleUserId) return undefined;
+    const config = isRecord(source.adapterConfig) ? source.adapterConfig : {};
+    try {
+      const { connection } = await aiConnectionService(db).select({
+        companyId, userId: responsibleUserId, agentId: source.id, adapterType: source.adapterType, binding: parsed.data,
+        model: config.model, runnerProvider: config.provider, acpxAgent: config.acpxAgent,
+      });
+      return { connectionId: connection.id, createdByUserId: responsibleUserId };
+    } catch (error) {
+      // Not usable now (no default yet, not shared, not permitted): hire without
+      // it, as before; the host's hire check then says why the copy cannot run.
+      if (error instanceof HttpError && [403, 422].includes(error.status)) return undefined;
+      throw error;
+    }
+  }
+
   async function clone(input: PluginAgentCloneInput): Promise<PluginAgentCloneResult> {
     const source = await agentSvc.getById(input.agentId) as Agent | null;
     if (!source || source.companyId !== input.sourceCompanyId) throw notFound("Agent not found");
@@ -247,6 +270,9 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
     const name = nonEmptyString(input.name) ?? source.name;
     const isEval = input.purpose === "eval";
     if (isEval) await replaceDelegatedConnection(config, input.targetCompanyId, input.responsibleUserId ?? null);
+    const aiConnectionInstall = isEval && !crossCompany
+      ? await connectionInstallFor(source, config.runtimeConfig, input.targetCompanyId, input.responsibleUserId ?? null)
+      : undefined;
 
     let created = await lifecycle.requestHire(input.targetCompanyId, {
       id: cloneId,
@@ -273,7 +299,7 @@ export function pluginAgentCloneService(db: Db, plugin: { pluginId: string; plug
       },
       spentMonthlyCents: 0,
       lastHeartbeatAt: null,
-    }, { runnerResolved: true, ...(input.responsibleUserId ? { createdByUserId: input.responsibleUserId, responsibleUserId: input.responsibleUserId } : {}) }) as Agent;
+    }, { runnerResolved: true, aiConnectionInstall, ...(input.responsibleUserId ? { createdByUserId: input.responsibleUserId, responsibleUserId: input.responsibleUserId } : {}) }) as Agent;
 
     if (instructionFiles) {
       const materialized = await instructions.materializeManagedBundle(created, instructionFiles.files, {
