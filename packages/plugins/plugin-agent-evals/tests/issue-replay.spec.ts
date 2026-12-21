@@ -80,7 +80,7 @@ function fakes(opts: { finalStatus?: string | null; workspaceCwd?: string; exist
     exec: async (command, cwd) => {
       commands.push({ command, cwd });
       if (command.startsWith("pnpm test")) return { exitCode: opts.testExit ?? 0, output: "ok" };
-      if (command.startsWith("git diff")) return { exitCode: 0, output: "+ new criterion covered" };
+      if (command.includes("git diff")) return { exitCode: 0, output: "+ new criterion covered" };
       return { exitCode: 0, output: "" };
     },
     fileExists: async (p) => {
@@ -131,7 +131,7 @@ describe("worktree replay runner (#19)", () => {
     expect(f.judged[0]).toContain("QA done; report in docs/qa/HUB-123.md.");
     expect(f.judged[0]).toContain("+ new criterion covered");
     expect(f.judged[0]).not.toContain("thanks");
-    expect(f.commands.find((x) => x.command.startsWith("git diff"))?.command).toBe("git diff '3263d6b9a7' --");
+    expect(f.commands.find((x) => x.command.includes("git diff"))?.command).toBe("git add --all --intent-to-add && git diff '3263d6b9a7' --");
   });
 
   it("shows the judge a new file the agent never committed", async () => {

@@ -149,7 +149,8 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
 
     let criteria: CriterionVerdict[] | null = null;
     if (deterministicOk) {
-      const diff = await deps.exec(`git diff ${shellQuote(c.repo.base_commit)} --`, cwd, COMMAND_TIMEOUT_MS);
+      // New files the agent never committed are untracked, and a plain diff leaves them out.
+      const diff = await deps.exec(`git add --all --intent-to-add && git diff ${shellQuote(c.repo.base_commit)} --`, cwd, COMMAND_TIMEOUT_MS);
       const evidence = [
         "## Agent comments on the issue",
         ...comments.map((x) => x.body),
