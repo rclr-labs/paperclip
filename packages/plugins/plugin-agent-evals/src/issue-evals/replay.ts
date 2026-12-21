@@ -54,6 +54,9 @@ type IssueState = { status: string; assigneeAgentId?: string | null; assigneeUse
 
 const END_STATES = new Set(["done", "in_review", "blocked", "cancelled"]);
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
+/** How long a closed issue's last run may take to wind down before the case is scored anyway. */
+const RUN_SETTLE_TIMEOUT_MS = 5 * 60_000;
+const ACTIVE_RUN_STATUSES = new Set(["queued", "running"]);
 const MAX_EVIDENCE_CHARS = 40_000;
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
@@ -66,6 +69,23 @@ function issueDescription(c: IssueCase): string {
     ...c.acceptance_criteria.map((a) => `- ${a}`),
     ...(c.required_artifacts.length > 0 ? ["", "## Required artifacts", ...c.required_artifacts.map((a) => `- \`${a}\``)] : []),
   ].join("\n");
+}
+
+/**
+ * An agent closes its issue from inside the run, which goes on for a while:
+ * files may still change and the log has no cost yet. Wait for it to end.
+ */
+async function waitForRunsToEnd(deps: ReplayDeps, issueId: string, companyId: string): Promise<void> {
+  const deadline = deps.now() + RUN_SETTLE_TIMEOUT_MS;
+  for (;;) {
+    const { runs } = await deps.ctx.issues.summaries.getOrchestration({ issueId, companyId });
+    if (!runs.some((r) => r.issueId === issueId && ACTIVE_RUN_STATUSES.has(r.status))) return;
+    if (deps.now() >= deadline) {
+      deps.ctx.logger.warn("agent-evals: scoring a replay whose run has not ended", { issueId });
+      return;
+    }
+    await deps.sleep(Math.min(deps.pollIntervalMs ?? 5_000, 5_000));
+  }
 }
 
 /** Artifact path inside the worktree, or null when it would escape it. */
@@ -128,6 +148,8 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
       throw new Error(`eval issue ${issue.id} did not get an isolated worktree under ${repoRoot} (got ${cwd ?? "none"}); turn on isolated workspaces for this instance`);
     }
     worktree = { cwd, branch: workspace?.branchName ?? null };
+
+    if (!timedOut) await waitForRunsToEnd(deps, issue.id, input.companyId);
 
     // Deterministic first.
     const commands: DeterministicResult["commands"][number][] = [];
