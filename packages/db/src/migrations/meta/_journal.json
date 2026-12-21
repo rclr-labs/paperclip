@@ -2927,6 +2927,13 @@
       "when": 1793400383797,
       "tag": "0419_slippery_impossible_man",
       "breakpoints": true
+    },
+    {
+      "idx": 420,
+      "version": "7",
+      "when": 1797893641725,
+      "tag": "0420_medical_yellow_claw",
+      "breakpoints": true
     }
   ]
 }
