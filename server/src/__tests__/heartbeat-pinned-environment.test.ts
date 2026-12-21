@@ -16,6 +16,7 @@ import {
   startEmbeddedPostgresTestDatabase,
 } from "./helpers/embedded-postgres.js";
 import { heartbeatService } from "../services/heartbeat.ts";
+import { instanceSettingsService } from "../services/instance-settings.ts";
 
 const embeddedPostgresSupport = await getEmbeddedPostgresTestSupport();
 const describeEmbeddedPostgres = embeddedPostgresSupport.supported ? describe : describe.skip;
@@ -87,7 +88,8 @@ describeEmbeddedPostgres("heartbeat company pinned environment", () => {
         "agent_runtime_state",
         "company_skills",
         "agents",
-        "companies"
+        "companies",
+        "instance_settings"
       RESTART IDENTITY CASCADE
     `));
   });
@@ -183,5 +185,15 @@ describeEmbeddedPostgres("heartbeat company pinned environment", () => {
     expect(String(finished?.error ?? "")).toMatch(/pinned/i);
     const leases = await leasesFor(queued!.id);
     expect(leases.some((lease) => lease.environmentId === localId)).toBe(false);
+  }, 30_000);
+
+  it("overrides the instance default environment too", async () => {
+    const { agentId, localId, unreachableId } = await seed({ agentDefault: null, pin: "local" });
+    await instanceSettingsService(db).update({ defaultEnvironmentId: unreachableId });
+    const queued = await heartbeat.invoke(agentId, "on_demand", {}, "manual");
+    const finished = await waitForRunToFinish(heartbeat, queued!.id, 15_000);
+    expect(finished?.status).toBe("succeeded");
+    const leases = await waitForRunLeasesToRelease(db, queued!.id);
+    expect(leases[0]?.environmentId).toBe(localId);
   }, 30_000);
 });
