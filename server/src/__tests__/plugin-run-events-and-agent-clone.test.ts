@@ -22,6 +22,7 @@ import {
   issues,
   principalPermissionGrants,
   toolApplications,
+  toolConnectionInstalls,
   toolConnections,
 } from "@paperclipai/db";
 import {
@@ -33,6 +34,7 @@ import { agentService } from "../services/agents.js";
 import { dashboardService } from "../services/dashboard.js";
 import { persistActivity } from "../services/activity-log.js";
 import { agentInstructionsService } from "../services/agent-instructions.js";
+import { aiConnectionService } from "../services/ai-connections.js";
 import { REDACTED_EVENT_VALUE } from "../redaction.js";
 import { getRunLogStore } from "../services/run-log-store.js";
 import { createRunSecretRedactionRegistry } from "../services/run-secret-redaction.js";
@@ -100,6 +102,7 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
     await db.delete(companyMemberships);
     await db.delete(agents);
     await db.delete(connectionGrants);
+    await db.delete(toolConnectionInstalls);
     await db.delete(toolConnections);
     await db.delete(toolApplications);
     await db.delete(companies);
@@ -644,7 +647,7 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
     const applicationId = randomUUID(), connectionId = randomUUID(), grantId = randomUUID();
     await db.insert(toolApplications).values({ id: applicationId, companyId, name: applicationId, type: "custom" });
     await db.insert(toolConnections).values({ id: connectionId, companyId, applicationId, name: owner ? `${owner}'s subscription` : "Team subscription", uid: connectionId,
-      connectionPurpose: "ai", transport: "runtime_auth", status: "active", enabled: true, config: { ai: { provider: "anthropic", method: "subscription" } } });
+      connectionPurpose: "ai", transport: "runtime_auth", status: "active", healthStatus: "ok", enabled: true, config: { ai: { provider: "anthropic", method: "subscription" } } });
     await db.insert(connectionGrants).values({ id: grantId, companyId, connectionId, kind: owner ? "user" : "organization", subjectUserId: owner });
     return { connectionId, grantId };
   }
@@ -684,6 +687,43 @@ describeEmbeddedPostgres("plugin runs.listEvents and agents.clone", () => {
 
     const [clone] = await db.select().from(agents).where(eq(agents.id, result.agent.id));
     expect((clone?.runtimeConfig as Record<string, unknown>).aiConnection).toEqual({ provider: "anthropic", method: "subscription", mode: "responsible_user" });
+  });
+
+  // Without an install row the host refuses the copy's own connection ("This
+  // connection is not permitted for this agent"): its hire check then fails
+  // every minute forever and the copy never runs.
+  it.each(["shared", "delegated"] as const)("lets the eval clone of an agent on a %s subscription use its connection", async (mode) => {
+    const companyId = await seedCompany();
+    const userId = `user-${randomUUID()}`;
+    await db.insert(companyMemberships).values({ companyId, principalType: "user", principalId: userId, status: "active", membershipRole: "owner" });
+    const team = await seedAiConnection(companyId, null);
+    const bound = mode === "shared" ? team : await seedAiConnection(companyId, `user-${randomUUID()}`);
+    const sourceId = await seedAgent(companyId, { adapterType: "claude_local", adapterConfig: {},
+      runtimeConfig: { aiConnection: { provider: "anthropic", method: "subscription", mode, ...bound } } });
+    await db.insert(toolConnectionInstalls).values({ companyId, connectionId: team.connectionId, targetType: "agent", targetId: sourceId });
+
+    const result = await hostServices().agents.clone({
+      agentId: sourceId, sourceCompanyId: companyId, targetCompanyId: companyId, responsibleUserId: userId, purpose: "eval",
+    });
+
+    const [clone] = await db.select().from(agents).where(eq(agents.id, result.agent.id));
+    const binding = (clone!.runtimeConfig as { aiConnection: never }).aiConnection;
+    await expect(aiConnectionService(db).select({ companyId, userId, agentId: clone!.id, adapterType: "claude_local", binding })).resolves.toMatchObject({ connection: { id: team.connectionId } });
+  });
+
+  it("gives the eval clone no connection its source agent is not permitted to use", async () => {
+    const companyId = await seedCompany();
+    const userId = `user-${randomUUID()}`;
+    await db.insert(companyMemberships).values({ companyId, principalType: "user", principalId: userId, status: "active", membershipRole: "owner" });
+    const team = await seedAiConnection(companyId, null);
+    const sourceId = await seedAgent(companyId, { adapterType: "claude_local", adapterConfig: {},
+      runtimeConfig: { aiConnection: { provider: "anthropic", method: "subscription", mode: "shared", ...team } } });
+
+    await hostServices().agents.clone({
+      agentId: sourceId, sourceCompanyId: companyId, targetCompanyId: companyId, responsibleUserId: userId, purpose: "eval",
+    });
+
+    expect(await db.select().from(toolConnectionInstalls).where(eq(toolConnectionInstalls.companyId, companyId))).toEqual([]);
   });
 
   // The eval gate (#14) reacts to an agent's instruction or skill change. Those
