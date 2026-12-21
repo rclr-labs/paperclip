@@ -96,7 +96,8 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
     /**
      * Scenarios an agent was admitted on, by its latest non-gate heartbeat run
      * of each: the gate re-runs them after a change (#14). A gate result never
-     * removes a scenario from the gate, so a fix is gated on what regressed.
+     * removes a scenario from the gate, so a fix is gated on what regressed;
+     * nor does a run that judged nothing (errored attempts, or cut by the cap).
      */
     async gateScenarios(companyId: string, agentId: string): Promise<string[]> {
       const rows = await ctx.db.query<{ scenario_id: string }>(
@@ -104,6 +105,7 @@ export function createStore(ctx: Pick<PluginContext, "db">) {
            SELECT DISTINCT ON (res.scenario_id) res.scenario_id, res.admission
            FROM ${t("eval_results")} res JOIN ${t("eval_runs")} r ON r.id = res.run_id
            WHERE r.company_id = $1 AND r.agent_id = $2 AND r.tier = 'heartbeat' AND r.status = 'completed' AND r.trigger <> 'gate'
+             AND res.admission NOT IN ('inconclusive', 'not_run')
            ORDER BY res.scenario_id, r.created_at DESC
          ) latest WHERE admission = 'admitted' ORDER BY scenario_id`,
         [companyId, agentId],
