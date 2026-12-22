@@ -1,4 +1,5 @@
 import { registerGitHubReviewProjectionWork } from "./services/chat-channels/github/review-projection-work.js";
+import { createDbSshConfigResolver, createPinnedSshLoginPtyOpener } from "./services/setup-token-ssh-pty.js";
 import { finishServiceShutdown } from "./shutdown.js";
 import { promptInjectionPreventionRoutes } from "./routes/prompt-injection-prevention.js";
 import { voiceSessionRoutes, voiceWebhookRoutes } from "./routes/voice-sessions.js";
@@ -728,6 +729,9 @@ export async function createApp(
         workerManager,
         environments: environmentService(db),
         log: (line) => logger.info(line),
+      }),
+      openPinnedSshPtySession: createPinnedSshLoginPtyOpener({
+        resolveSshConfig: createDbSshConfigResolver(db),
       }),
       log: (line) => logger.info(line),
     }),

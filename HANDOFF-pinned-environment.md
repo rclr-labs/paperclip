@@ -1,5 +1,55 @@
 # HANDOFF — BuenoNetworks test org + company pinned environment
 
+## START HERE — state on 2026-12-22 17:30 UTC
+**The feature is live, and BUE is pinned.** What remains needs a Bueno user's Claude sign-in.
+
+Done (with proof):
+- PR [rclr-labs/paperclip#24](https://github.com/rclr-labs/paperclip/pull/24) was merged into `evals/main` as `df3b2f9552`. TDD: a red commit precedes each fix. The PR comment lists 276/276 tests across 8 files; embedded Postgres actually ran.
+  - Plan: `doc/plans/2026-12-21-company-pinned-environment-plan.md`.
+- **Deployed `df3b2f95521a9f16c45d37ce76e1bd80b5dc9462`** with `bluegreen-upstream.sh`. Rollback image: `paperclip:upstream-rollback-20261222-1710`. Migration 0420 is applied. No eval run was queued or running.
+- **`bueno-runner` container** (`deploy/agentes/bueno-runner/`, copied to `/opt/paperclip-lab/bueno-runner` and `compose/bueno-runner.yml`; image `paperclip-bueno-runner:523ccdc13f`):
+  - Compose project `pc-bueno-runner`, network `pc-bueno-runner`.
+  - The server joins that network: `compose/agentes.override.yml`, copied to `deploy/agentes/`. Backup: `agentes.override.yml.bak-20261221`.
+  - Isolation verified from inside the runner, as `runner`:
+    - `/paperclip` is absent.
+    - `pc-upstream-db-1` and `db` do not resolve.
+    - `172.20.0.3:5432` (DB) is unreachable.
+    - `172.20.0.2:3100` (the server on the default network) is unreachable.
+    - `api.anthropic.com` is reachable.
+- SSH key: `/etc/paperclip-lab/bueno-runner/id_ed25519` (root 600) on `agentes`.
+  - Its public key is in `/etc/paperclip-lab/bueno-runner/authorized_keys/runner`.
+  - The host key sits on volume `pc-bueno-runner_hostkeys`, so the known_hosts line below stays valid when the container is recreated.
+- **SSH environment "Bueno runner"** `9c122f96-536d-47ae-ba18-f59daf36ca90`:
+  - Created by Rafael in the UI. Test OK.
+  - Key stored as BUE secret `environment-ssh-bueno-runner-private-key-39a1ecfc`.
+  - Strict host key checking on, with known_hosts `bueno-runner ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINUZ2IjOmSHq93pe3Ww6kL0TIYjw4NACGghNa47ziSUC`.
+- **BUE pinned**: `companies.required_environment_id = 9c122f96…`, set in BUE → Settings → "Execution environment pin".
+- `CEO` stub `2188a65a…` terminated. All 9 other BUE agents are **paused**, with no explicit default environment, so the pin governs them.
+
+Not done, and why:
+- **Rafael's decision (12-22): Bueno uses Claude browser sign-in, not an API key.**
+  - BUE has no AI connection, and no `ai_connection_defaults` row reaches BUE. A run cannot borrow another org's credential.
+  - Resuming Coordenação to test it failed agent verification (`harness_test_failed`), as expected with no login. It was paused again. No run and no lease exist yet.
+  - The `stage:"host"` in that log line is only the lifecycle worker's step label: verification gets its environment from `resolveAdapterTestEnvironmentId`, which returns the pin.
+- So the **"run succeeded on lease `ssh://runner@bueno-runner…`"** check is still open. It needs a Bueno user's Claude login first.
+- The budget cap was not set: Paperclip caps do not limit subscription usage, so a cap does nothing for a sign-in-based org.
+
+## Next, in order
+1. Rafael gives the Bueno emails. Invite them as **operator**. Rafael adds each one to the Cloudflare Access allowlist.
+2. Open question: **how does a Bueno user's Claude browser sign-in reach an SSH environment?**
+   - The setup-token login (`setup-token-session.ts`, `assertSandboxLoginEnvironment`) needs a **sandbox** driver.
+   - For a pinned company, the new guard refuses any environment other than the pin, so that login path is closed for BUE.
+   - Check the UI's Claude login options for claude_local first, for example pasting a `claude setup-token` token as the agent's `CLAUDE_CODE_OAUTH_TOKEN` secret. It may need a small fork change: allow the login on the pinned SSH environment.
+3. Once a login exists: resume Coordenação, assign one trivial task, and check the run's `environment_leases` row. Expect provider `ssh` and a lease id starting `ssh://runner@bueno-runner`. Then unpause the rest.
+
+## Traps (new)
+- Environments are instance-scoped. **Another org, or an instance-default change, can still select "Bueno runner"** and run in Bueno's runner. This is the reverse direction, outside the approved design. It is noted in the PR.
+- The runner can reach the server's API on `pc-bueno-runner` (172.22.0.x:3100). That port needs auth and does not reach the DB.
+- `bluegreen-upstream.sh` recreates the server with the override, so `pc-bueno-runner` must exist (`external: true`). Start the runner stack first after a VM rebuild.
+- The built-in browser pane only shows while this session is open in a window. Give Rafael URLs for his own browser.
+- Paste-only secrets: copy them with `ssh agentes 'sudo cat …' | pbcopy`, then clear the clipboard with `pbcopy </dev/null`.
+
+---
 ## Goal
 Get a standard org ready for BuenoNetworks to test Paperclip on the shared
 instance (`paperclip-upstream.rclr.com.br`), isolated from the other clients'

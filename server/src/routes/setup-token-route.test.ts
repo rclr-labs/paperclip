@@ -82,6 +82,7 @@ const mockAgentService = vi.hoisted(() => ({ getById: vi.fn() }));
 const mockEnvironmentService = vi.hoisted(() => ({
   getById: vi.fn(),
   listBoundCompanyIds: vi.fn(),
+  getCompanyRequiredEnvironmentId: vi.fn(),
 }));
 // The provider-capability resolver the setup-token routes call to gate the login
 // on the provider setup-token capability. The default resolves "daytona" as a
@@ -503,6 +504,7 @@ beforeEach(() => {
   // and open to every member. A test overrides this to prove the guard rejects
   // an environment that another company owns.
   mockEnvironmentService.listBoundCompanyIds.mockResolvedValue([]);
+  mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue(null);
   // The default provider advertises the setup-token login capability. A test
   // overrides this to prove an unsupported provider fails closed.
   mockResolvePluginSandboxProviderDriverByKey.mockImplementation(
@@ -875,6 +877,32 @@ describe("company-and-environment setup-token route — fail-closed environment"
       expect(res.status, JSON.stringify(environment)).toBe(422);
     }
     // No rejected environment reached the store.
+    expect(transport.records).toEqual([]);
+  });
+
+  it("accepts the company's pinned SSH environment for the login", async () => {
+    const transport = buildTransport({ onSubmit: "pending" });
+    const { app } = await createApp({ transport });
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue(ENVIRONMENT_ID);
+    mockEnvironmentService.getById.mockResolvedValue({
+      id: ENVIRONMENT_ID,
+      driver: "ssh",
+      status: "active",
+      config: { host: "bueno-runner", port: 22, username: "runner", remoteWorkspacePath: "/home/runner/work" },
+    });
+
+    const res = await startCompanySession(app);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+  });
+
+  it("still rejects an SSH environment that is not the company's pin", async () => {
+    const transport = buildTransport({ onSubmit: "pending" });
+    const { app } = await createApp({ transport });
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue("99999999-9999-4999-8999-999999999999");
+    mockEnvironmentService.getById.mockResolvedValue({ id: ENVIRONMENT_ID, driver: "ssh", status: "active", config: {} });
+
+    const res = await startCompanySession(app);
+    expect(res.status).toBe(422);
     expect(transport.records).toEqual([]);
   });
 

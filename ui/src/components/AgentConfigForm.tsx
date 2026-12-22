@@ -351,7 +351,10 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
   const showCreateRunPolicySection = props.showCreateRunPolicySection ?? true;
   const hideInstructionsFile = props.hideInstructionsFile ?? false;
   const canConfigureProviderTrace = props.canConfigureProviderTrace === true;
-  const { selectedCompanyId } = useCompany();
+  const { selectedCompanyId, selectedCompany } = useCompany();
+  // Instance-admin company pin: every run and login of this company executes on
+  // this environment, whatever the agent's own default says.
+  const companyPinnedEnvironmentId = selectedCompany?.requiredEnvironmentId ?? null;
   const queryClient = useQueryClient();
   const environmentVariablesEditorRef = useRef<EnvironmentVariablesEditorHandle | null>(null);
 
@@ -888,10 +891,11 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
       }
     };
     return {
-      effectiveLoginEnvironmentId: resolve(rawCurrentDefaultEnvironmentId || null),
-      savedLoginEnvironmentId: resolve(savedDefaultEnvironmentId),
+      effectiveLoginEnvironmentId: companyPinnedEnvironmentId ?? resolve(rawCurrentDefaultEnvironmentId || null),
+      savedLoginEnvironmentId: companyPinnedEnvironmentId ?? resolve(savedDefaultEnvironmentId),
     };
   }, [
+    companyPinnedEnvironmentId,
     rawCurrentDefaultEnvironmentId,
     savedDefaultEnvironmentId,
     instanceSettings?.defaultEnvironmentId,
@@ -1308,11 +1312,14 @@ export function AgentConfigForm(props: AgentConfigFormProps) {
   const showAdapterLogin =
     (isCreate || !((overlay.runtime.runtimeConfig as Record<string, unknown> | undefined)?.aiConnection ?? runtimeConfig.aiConnection)) &&
     adapterSupportsSandboxLogin &&
-    effectiveLoginEnvironment?.driver === "sandbox" &&
     Boolean(effectiveLoginEnvironmentId) &&
     Boolean(selectedCompanyId) &&
     Boolean(authMissingCheck) &&
-    (!loginNeedsPty || providerSupportsLoginPty);
+    // A company pinned to an SSH environment logs in on it over ssh -tt
+    // (server: setup-token-ssh-pty.ts); otherwise the login needs a sandbox
+    // provider with a login pseudo-terminal.
+    ((effectiveLoginEnvironment?.driver === "ssh" && effectiveLoginEnvironmentId === companyPinnedEnvironmentId)
+      || (effectiveLoginEnvironment?.driver === "sandbox" && (!loginNeedsPty || providerSupportsLoginPty)));
   const runEnvironmentTest = useCallback(async () => {
     if (!selectedCompanyId) {
       throw new Error("Select an organization to test adapter environment");

@@ -49,6 +49,11 @@ import {
 } from "@paperclipai/adapter-claude-local/server";
 import { randomUUID } from "node:crypto";
 import {
+  isPinnedSshLoginLeaseId,
+  newPinnedSshLoginLeaseId,
+  type PinnedSshLoginPtyOpenerFactory,
+} from "./setup-token-ssh-pty.js";
+import {
   deriveLoginSessionHome,
   resolveLoginCommandKey,
   validateLoginSessionHome,
@@ -352,7 +357,14 @@ export function buildSetupTokenLoginTransport(
 
 /** The dependencies the production sandbox provider needs. */
 export interface ProductionSetupTokenSandboxProviderDeps {
-  environments: Pick<ReturnType<typeof environmentService>, "getById" | "getLeaseById" | "releaseLease">;
+  environments: Pick<ReturnType<typeof environmentService>, "getById" | "getLeaseById" | "releaseLease">
+    & Partial<Pick<ReturnType<typeof environmentService>, "getCompanyRequiredEnvironmentId">>;
+  /**
+   * Opens the login pseudo-terminal over SSH on the company's pinned SSH
+   * environment (instance-admin pin). Only that environment qualifies; any
+   * other SSH environment still fails closed.
+   */
+  openPinnedSshPtySession?: PinnedSshLoginPtyOpenerFactory;
   environmentRuntime: Pick<ReturnType<typeof environmentRuntimeService>, "acquireRunLease" | "getDriver">;
   /**
    * Opens the live pseudo-terminal for the acquired lease. The Daytona provider
@@ -399,6 +411,23 @@ export function createProductionSetupTokenSandboxProvider(
       if (!environment) {
         log("[paperclip] Setup-token login: the selected environment is not found.");
         return failClosed();
+      }
+      if (environment.driver === "ssh" && deps.openPinnedSshPtySession) {
+        // A company pinned to this SSH environment logs in on it: the login
+        // runs on the pinned runner over ssh -tt, never on this host.
+        const pin = await deps.environments.getCompanyRequiredEnvironmentId?.(scope.companyId);
+        if (pin && pin === environment.id && environment.status !== "archived") {
+          try {
+            const openPtySession = await deps.openPinnedSshPtySession({
+              scope,
+              environment: environment as never,
+            });
+            return { leaseId: newPinnedSshLoginLeaseId(), openPtySession };
+          } catch {
+            log("[paperclip] Setup-token login: the pinned SSH pseudo-terminal bind failed.");
+            return failClosed();
+          }
+        }
       }
       if (environment.driver === "local" || environment.driver === "ssh") {
         // The login pseudo-terminal needs a sandbox. A local or an SSH
@@ -475,6 +504,9 @@ export function createProductionSetupTokenSandboxProvider(
     },
 
     async release(leaseId) {
+      // A pinned-SSH login holds no environment lease; its session closes the
+      // ssh child and removes the remote session home.
+      if (isPinnedSshLoginLeaseId(leaseId)) return;
       const leaseRecord = leaseRecords.get(leaseId);
       if (leaseRecord) {
         leaseRecords.delete(leaseId);
