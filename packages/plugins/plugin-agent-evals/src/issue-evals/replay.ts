@@ -223,6 +223,10 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
     if (worktree) {
       await deps.exec(`git worktree remove --force -- ${shellQuote(worktree.cwd)}`, repoRoot, COMMAND_TIMEOUT_MS);
       if (worktree.branch) await deps.exec(`git branch -D -- ${shellQuote(worktree.branch)}`, repoRoot, COMMAND_TIMEOUT_MS);
+      // The host may have quarantined a dirty worktree on paperclip/rescue/<issue>/<time>; left behind,
+      // a later replay in this repo could read this run's answer with `git log --all`.
+      const issueRef = (issue.identifier ?? issue.id).replace(/[^A-Za-z0-9._-]/g, "-");
+      await deps.exec(`git for-each-ref --format='delete %(refname)' ${shellQuote(`refs/heads/paperclip/rescue/${issueRef}/`)} | git update-ref --stdin`, repoRoot, COMMAND_TIMEOUT_MS);
     }
   }
 }
