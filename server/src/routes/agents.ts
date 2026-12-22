@@ -1518,6 +1518,14 @@ export function agentRoutes(
     environmentId: string,
     options?: { requireSetupTokenLoginProvider?: boolean },
   ): Promise<void> {
+    // A company pinned to an SSH environment logs in on that environment: the
+    // setup-token login runs on the pinned runner over ssh -tt. Only the pin
+    // qualifies; every other SSH environment stays refused below.
+    const companyPin = await environmentsSvc.getCompanyRequiredEnvironmentId(companyId);
+    if (companyPin && companyPin === environmentId) {
+      const pinned = await environmentsSvc.getById(environmentId);
+      if (pinned && pinned.driver === "ssh" && pinned.status !== "archived") return;
+    }
     await assertEnvironmentSelectionForCompany(environmentsSvc, companyId, environmentId, {
       allowedDrivers: ["sandbox"],
     });
