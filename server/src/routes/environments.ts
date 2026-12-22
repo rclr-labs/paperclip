@@ -1,3 +1,4 @@
+import { ENVIRONMENT_PINNED_BY_COMPANY } from "../services/company-pinned-environment.js";
 import { Router, type Request } from "express";
 import type { Db } from "@paperclipai/db";
 import {
@@ -1130,6 +1131,19 @@ export function environmentRoutes(
     res.json(lease);
   });
 
+  // A company pinned to an environment must never be silently unpinned: the
+  // pin is its isolation boundary. Archive and delete are refused while any
+  // company pins the environment (the FK's ON DELETE RESTRICT backs delete).
+  async function assertEnvironmentNotPinned(environmentId: string, action: "archive" | "delete") {
+    const companyIds = await svc.listCompaniesPinning(environmentId);
+    if (companyIds.length > 0) {
+      throw conflict(
+        `Cannot ${action} this environment: ${companyIds.length} company(ies) are pinned to it. An instance admin must unpin them first.`,
+        { code: ENVIRONMENT_PINNED_BY_COMPANY, companyIds },
+      );
+    }
+  }
+
   router.patch("/environments/:id", validate(updateEnvironmentSchema), async (req, res) => {
     assertCanAccessInstanceEnvironments(req);
     const existing = await svc.getById(req.params.id as string);
@@ -1145,6 +1159,9 @@ export function environmentRoutes(
         }),
     });
     assertNoClientPlatformProvisionedMarkers(req.body.metadata);
+    if (req.body.status === "archived" && existing.status !== "archived") {
+      await assertEnvironmentNotPinned(existing.id, "archive");
+    }
     // The durable `pending_cleanup` lease row stores the provider, the provider
     // lease id, and the immutable config metadata for an orphan sandbox. The
     // teardown retry reads that row alone and never reads the current environment
@@ -1274,6 +1291,7 @@ export function environmentRoutes(
       return;
     }
     await assertPlatformProvisionedEnvironmentWritable(existing);
+    await assertEnvironmentNotPinned(existing.id, "delete");
     const actor = getActorInfo(req);
     let impact = await svc.getDeleteBlastRadius(existing.id);
     if (!impact) {

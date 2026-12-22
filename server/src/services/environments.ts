@@ -5,6 +5,7 @@ import { notifyChatInboundWakeNotices } from "./chat-inbound-wake-notice-notific
 import { notifyEnvironmentCleanup } from "./environment-cleanup-notifications.js";
 import { withoutCleanupVerification } from "./cleanup-verification-proof.js";
 import { randomUUID } from "node:crypto";
+import { readCompanyRequiredEnvironmentId } from "./company-pinned-environment.js";
 
 import { SANDBOX_PLATFORM_PROBE_METADATA_KEY } from "./environment-custom-image-runtime.js";
 import { and, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
@@ -946,6 +947,19 @@ export function environmentService(db: Db) {
         .where(conditions.length > 0 ? and(...conditions) : undefined)
         .orderBy(desc(environments.updatedAt), desc(environments.createdAt));
       return rows.map(toEnvironment);
+    },
+
+    /** The company's instance-admin execution-environment pin, if any. */
+    getCompanyRequiredEnvironmentId: (companyId: string): Promise<string | null> =>
+      readCompanyRequiredEnvironmentId(db, companyId),
+
+    /** Ids of the companies pinned to this environment. */
+    listCompaniesPinning: async (environmentId: string): Promise<string[]> => {
+      const rows = await db
+        .select({ id: companies.id })
+        .from(companies)
+        .where(eq(companies.requiredEnvironmentId, environmentId));
+      return rows.map((row) => row.id);
     },
 
     getById: async (id: string): Promise<Environment | null> => {

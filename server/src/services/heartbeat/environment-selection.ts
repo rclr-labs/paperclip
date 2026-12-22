@@ -8,6 +8,7 @@ import { logger } from "../../middleware/logger.js";
 import { parseNativeExecutionInput } from "../../vendor/paperclip-runner/index.js";
 import { isExecutionForcedToKubernetes } from "../execution-allowlist.js";
 import { parseExecutionPolicyBootstrapEnv } from "../execution-policy-bootstrap.js";
+import { readCompanyRequiredEnvironmentId } from "../company-pinned-environment.js";
 import {
   parseIssueExecutionWorkspaceSettings,
   resolveEffectiveWorkspaceStrategyType,
@@ -219,7 +220,13 @@ export async function selectHeartbeatEnvironment(db: Db, input: HeartbeatEnviron
   const executionForcedToKubernetes =
     isExecutionForcedToKubernetes(executionPolicy);
   let selectedEnvironmentId = environmentResolution.environmentId;
-  if (executionForcedToKubernetes) {
+  // Instance-admin company pin: the isolation boundary between client
+  // companies. It overrides the agent default, the instance default, the
+  // low-trust issue environment and the forced-Kubernetes redirect, and it
+  // never falls back to local. The run-time allowlist and the post-acquire
+  // pin re-check in workspace preparation still apply.
+  const companyRequiredEnvironmentId = await readCompanyRequiredEnvironmentId(db, agent.companyId);
+  if (executionForcedToKubernetes && !companyRequiredEnvironmentId) {
     let kubernetesEnvironment =
       await environmentsSvc.findKubernetesEnvironment(agent.companyId);
     if (!kubernetesEnvironment) {
@@ -285,6 +292,28 @@ export async function selectHeartbeatEnvironment(db: Db, input: HeartbeatEnviron
       );
     }
     selectedEnvironmentId = kubernetesEnvironment.id;
+  }
+  if (companyRequiredEnvironmentId) {
+    const pinnedEnvironment = await environmentsSvc.getById(companyRequiredEnvironmentId);
+    if (!pinnedEnvironment || pinnedEnvironment.status === "archived") {
+      throw new Error(
+        `Company is pinned to execution environment ${companyRequiredEnvironmentId}, which is ` +
+          `${pinnedEnvironment ? "archived" : "missing"}; refusing to run anywhere else.`,
+      );
+    }
+    if (pinnedEnvironment.id !== selectedEnvironmentId) {
+      logger.info(
+        {
+          runId: run.id,
+          issueId,
+          agentId: agent.id,
+          resolvedEnvironmentId: selectedEnvironmentId,
+          requiredEnvironmentId: pinnedEnvironment.id,
+        },
+        "Running on the company's pinned execution environment",
+      );
+    }
+    selectedEnvironmentId = pinnedEnvironment.id;
   }
   const selectedEnvironmentForConfig =
     selectedEnvironmentId === localEnvironment.id

@@ -25,6 +25,7 @@ import {
   type GovernanceSelectValue,
 } from "../components/InteractionGovernancePanel";
 import { CompanyPatternIcon } from "../components/CompanyPatternIcon";
+import { CompanyPinnedEnvironmentSetting } from "../components/CompanyPinnedEnvironmentSetting";
 import {
   Field,
   ToggleField,
@@ -354,6 +355,8 @@ export function CompanySettings() {
           />
         </div>
       </div>
+
+      <CompanyPinnedEnvironmentSetting company={selectedCompany} />
 
       {/* Interaction governance */}
       <InteractionGovernancePanel

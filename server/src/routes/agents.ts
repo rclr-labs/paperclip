@@ -280,6 +280,7 @@ import {
 } from "../services/default-agent-instructions.js";
 import { buildOnboardingFirstAgentInstructionsBundle } from "../services/onboarding-first-task-assets.js";
 import { getTelemetryClient } from "../telemetry.js";
+import { assertSelectionMatchesPin } from "../services/company-pinned-environment.js";
 import { assertEnvironmentSelectionForCompany } from "./environment-selection.js";
 import { recoveryService } from "../services/recovery/service.js";
 import { resolveCoreTrustPreset } from "../services/trust-preset-resolver.js";
@@ -1991,6 +1992,7 @@ export function agentRoutes(
     options?: { allowedDrivers?: string[]; allowedSandboxProviders?: string[] },
   ) {
     if (environmentId === undefined || environmentId === null) return;
+    assertSelectionMatchesPin(await environmentsSvc.getCompanyRequiredEnvironmentId(companyId), environmentId);
     const environment = await environmentsSvc.getById(environmentId);
     if (!environment) {
       throw unprocessable("Selected environment was not found");
@@ -2014,6 +2016,20 @@ export function agentRoutes(
         );
       }
     }
+  }
+
+  /**
+   * For a company pinned to one execution environment, an empty default
+   * becomes the pin, so new and edited agents land on it by default. Any
+   * other explicit choice is left for the selection guards to refuse.
+   */
+  async function defaultEnvironmentIdForCompany(
+    companyId: string,
+    environmentId: string | null | undefined,
+  ): Promise<string | null | undefined> {
+    if (environmentId !== undefined && environmentId !== null) return environmentId;
+    const pin = await environmentsSvc.getCompanyRequiredEnvironmentId(companyId);
+    return pin ?? environmentId;
   }
 
   function hasOwn(value: object, key: string): boolean {
@@ -4471,7 +4487,8 @@ export function agentRoutes(
         throw unprocessable("The caller must use the paperclip_runner adapter");
       }
       hireInput.adapterConfig = inheritNativeRunnerAdapterConfig(caller.adapterConfig);
-      hireInput.defaultEnvironmentId = caller.defaultEnvironmentId ?? null;
+      hireInput.defaultEnvironmentId =
+        (await environmentsSvc.getCompanyRequiredEnvironmentId(companyId)) ?? caller.defaultEnvironmentId ?? null;
     }
     if (inheritRuntimeFrom === "caller" && hireRunner !== undefined) throw unprocessable("inheritRuntimeFrom=caller cannot be combined with runner");
     let configurationWarnings: AgentConfigurationWarning[] = [];
@@ -4540,6 +4557,8 @@ export function agentRoutes(
       adapterConfig: normalizedAdapterConfig,
       runtimeConfig: normalizedRuntimeConfig,
     };
+    hireInput.defaultEnvironmentId = await defaultEnvironmentIdForCompany(companyId, hireInput.defaultEnvironmentId);
+    normalizedHireInput.defaultEnvironmentId = hireInput.defaultEnvironmentId;
     await assertAgentEnvironmentSelection(companyId, hireInput.adapterType, hireInput.defaultEnvironmentId);
     await assertAgentDefaultEnvironmentSelection(companyId, hireInput.defaultEnvironmentId, {
       allowedDrivers: allowedEnvironmentDriversForAgent(hireInput.adapterType),
@@ -4866,6 +4885,7 @@ export function agentRoutes(
       setupOnly: Boolean(setupId),
     });
     const normalizedRuntimeConfig = await normalizeCreatedAgentRuntimeConfig(req, companyId, createInput.adapterType, normalizedAdapterConfig, createInput.runtimeConfig);
+    createInput.defaultEnvironmentId = await defaultEnvironmentIdForCompany(companyId, createInput.defaultEnvironmentId);
     await assertAgentEnvironmentSelection(companyId, createInput.adapterType, createInput.defaultEnvironmentId);
     await assertAgentDefaultEnvironmentSelection(companyId, createInput.defaultEnvironmentId, {
       allowedDrivers: allowedEnvironmentDriversForAgent(createInput.adapterType),
@@ -5446,6 +5466,12 @@ export function agentRoutes(
     const patchData = runtimeSettings
       ? prepareRuntimeSettingsPatch(existing, req.body)
       : { ...(req.body as Record<string, unknown>) };
+    if (hasOwn(patchData, "defaultEnvironmentId")) {
+      patchData.defaultEnvironmentId = await defaultEnvironmentIdForCompany(
+        existing.companyId,
+        patchData.defaultEnvironmentId as string | null | undefined,
+      );
+    }
     const runner = patchData.runner as AgentRunnerChoice | undefined;
     delete patchData.runner;
     const expectedConfigurationRevision = patchData.expectedConfigurationRevision as string | undefined;

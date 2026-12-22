@@ -26,6 +26,7 @@ const mockIssueService = vi.hoisted(() => ({
 
 const mockEnvironmentService = vi.hoisted(() => ({
   getById: vi.fn(),
+  getCompanyRequiredEnvironmentId: vi.fn(),
 }));
 
 const mockCompanyService = vi.hoisted(() => ({
@@ -200,6 +201,7 @@ describe("execution environment route guards", () => {
       id: "company-1",
     });
     mockEnvironmentService.getById.mockReset();
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockReset().mockResolvedValue(null);
     mockIssueReferenceService.deleteDocumentSource.mockClear();
     mockIssueReferenceService.diffIssueReferenceSummary.mockClear();
     mockIssueReferenceService.emptySummary.mockClear();
@@ -209,6 +211,28 @@ describe("execution environment route guards", () => {
     mockIssueReferenceService.syncIssue.mockClear();
     mockSecretService.normalizeEnvBindingsForPersistence.mockClear();
     mockLogActivity.mockReset();
+  });
+
+  it("rejects another environment on project create for a pinned company", async () => {
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue("99999999-9999-4999-8999-999999999999");
+    mockEnvironmentService.getById.mockResolvedValue({
+      id: sandboxEnvironmentId,
+      driver: "sandbox",
+      status: "active",
+      config: { provider: "fake-plugin" },
+    });
+    const app = createProjectApp();
+
+    const res = await request(app)
+      .post("/api/companies/company-1/projects")
+      .send({
+        name: "Pinned Project",
+        executionWorkspacePolicy: { enabled: true, environmentId: sandboxEnvironmentId },
+      });
+
+    expect(res.status).toBe(422);
+    expect(res.body.details?.code).toBe("environment_pinned_by_company");
+    expect(mockProjectService.create).not.toHaveBeenCalled();
   });
 
   it("accepts sandbox environments on project create", async () => {

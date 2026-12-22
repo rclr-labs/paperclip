@@ -27,6 +27,8 @@ export interface Company {
   spentMonthlyCents: number;
   defaultResponsibleUserId: string | null;
   requireBoardApprovalForNewAgents: boolean;
+  /** Instance-admin pin: all runs of this company execute on this environment. */
+  requiredEnvironmentId?: string | null;
   interactionResolverGovernance: InteractionResolverGovernance;
   feedbackDataSharingEnabled: boolean;
   feedbackDataSharingConsentAt: Date | null;

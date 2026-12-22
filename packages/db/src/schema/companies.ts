@@ -1,4 +1,5 @@
 import type { InteractionResolverGovernance } from "@paperclipai/shared";
+import { environments } from "./environments.js";
 import { numeric, pgTable, uuid, text, integer, timestamp, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const companies = pgTable(
@@ -19,6 +20,11 @@ export const companies = pgTable(
     requireBoardApprovalForNewAgents: boolean("require_board_approval_for_new_agents")
       .notNull()
       .default(false),
+    // Instance-admin pin: when set, every agent run of this company executes on
+    // this environment and nowhere else. RESTRICT: never silently unpin.
+    requiredEnvironmentId: uuid("required_environment_id").references(() => environments.id, {
+      onDelete: "restrict",
+    }),
     interactionResolverGovernance: jsonb("interaction_resolver_governance")
       .$type<InteractionResolverGovernance>()
       .notNull()

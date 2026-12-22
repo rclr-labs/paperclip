@@ -1,0 +1,2 @@
+ALTER TABLE "companies" ADD COLUMN "required_environment_id" uuid;--> statement-breakpoint
+ALTER TABLE "companies" ADD CONSTRAINT "companies_required_environment_id_environments_id_fk" FOREIGN KEY ("required_environment_id") REFERENCES "public"."environments"("id") ON DELETE restrict ON UPDATE no action;

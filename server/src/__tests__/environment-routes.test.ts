@@ -45,6 +45,7 @@ const mockEnvironmentService = vi.hoisted(() => ({
   update: vi.fn(),
   removeIfDeletable: vi.fn(),
   getDeleteBlastRadius: vi.fn(),
+  listCompaniesPinning: vi.fn(),
   hasUnresolvedPendingCleanupLeases: vi.fn(),
   listLeases: vi.fn(),
   getLeaseById: vi.fn(),
@@ -367,6 +368,7 @@ describe("environment routes", () => {
     mockEnvironmentService.update.mockReset();
     mockEnvironmentService.removeIfDeletable.mockReset();
     mockEnvironmentService.getDeleteBlastRadius.mockReset();
+    mockEnvironmentService.listCompaniesPinning.mockReset().mockResolvedValue([]);
     mockEnvironmentService.hasUnresolvedPendingCleanupLeases.mockReset();
     mockEnvironmentService.hasUnresolvedPendingCleanupLeases.mockResolvedValue(false);
     mockEnvironmentService.listLeases.mockReset();
@@ -2659,6 +2661,33 @@ describe("environment routes", () => {
     expect(res.status).toBe(422);
     expect(res.body.error).toContain("reserved for internal probes");
     expect(mockEnvironmentService.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to archive an environment a company is pinned to", async () => {
+    mockEnvironmentService.getById.mockResolvedValue(createEnvironment());
+    mockEnvironmentService.listCompaniesPinning.mockResolvedValue(["company-1"]);
+    const app = createApp(localBoardActor("admin-1"));
+
+    const res = await request(app)
+      .patch("/api/environments/env-1")
+      .send({ status: "archived" });
+
+    expect(res.status).toBe(409);
+    expect(res.body.details).toMatchObject({ code: "environment_pinned_by_company", companyIds: ["company-1"] });
+    expect(mockEnvironmentService.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses to delete an environment a company is pinned to", async () => {
+    mockEnvironmentService.getById.mockResolvedValue(createEnvironment());
+    mockEnvironmentService.getDeleteBlastRadius.mockResolvedValue(createDeleteBlastRadius({}));
+    mockEnvironmentService.listCompaniesPinning.mockResolvedValue(["company-1"]);
+    const app = createApp(localBoardActor("admin-1"));
+
+    const res = await request(app).delete("/api/environments/env-1");
+
+    expect(res.status).toBe(409);
+    expect(res.body.details).toMatchObject({ code: "environment_pinned_by_company", companyIds: ["company-1"] });
+    expect(mockEnvironmentService.removeIfDeletable).not.toHaveBeenCalled();
   });
 
   it("returns 404 when patching a missing environment", async () => {

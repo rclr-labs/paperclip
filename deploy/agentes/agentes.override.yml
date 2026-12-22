@@ -1,0 +1,17 @@
+# VM agentes: limites de memoria para proteger gateway e janus no mesmo host.
+services:
+  db:
+    mem_limit: 2g
+  server:
+    mem_limit: 8g
+    # The server reaches the BuenoNetworks SSH runner (bueno-runner:22) over
+    # pc-bueno-runner. The runner is NOT on the default network, so it cannot
+    # reach the database. Start pc-bueno-runner (bueno-runner.yml) first.
+    networks:
+      default: {}
+      bueno-runner: {}
+
+networks:
+  bueno-runner:
+    name: pc-bueno-runner
+    external: true

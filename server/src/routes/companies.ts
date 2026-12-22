@@ -61,6 +61,7 @@ import {
   companyArtifactsService,
   companyPortabilityService,
   companyService,
+  environmentService,
   feedbackService,
   logActivity,
   workTimelineService,
@@ -1260,6 +1261,21 @@ export function companyRoutes(db: Db, storage?: StorageService, options?: Compan
     if (!existingCompany) {
       res.status(404).json({ error: "Company not found" });
       return;
+    }
+
+    // The execution-environment pin is an isolation boundary between client
+    // companies: only an instance admin may set, change or clear it. A
+    // settings save that round-trips the unchanged value stays open to owners.
+    if (
+      body.requiredEnvironmentId !== undefined
+      && body.requiredEnvironmentId !== (existingCompany.requiredEnvironmentId ?? null)
+    ) {
+      assertInstanceAdmin(req);
+      if (body.requiredEnvironmentId !== null) {
+        const pinned = await environmentService(db).getById(body.requiredEnvironmentId as string);
+        if (!pinned) throw unprocessable("Environment not found.");
+        if (pinned.status === "archived") throw unprocessable("Environment is archived.");
+      }
     }
 
     if (req.actor.type !== "agent") {

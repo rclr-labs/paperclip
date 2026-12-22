@@ -118,6 +118,7 @@ const mockEnsureOpenCodeModelConfiguredAndAvailable = vi.hoisted(() => vi.fn());
 const mockEnvironmentService = vi.hoisted(() => ({
   getById: vi.fn(),
   listBoundCompanyIds: vi.fn(),
+  getCompanyRequiredEnvironmentId: vi.fn(),
 }));
 
 const mockInstanceSettingsService = vi.hoisted(() => ({
@@ -355,6 +356,7 @@ describe("agent permission routes", () => {
     mockEnvironmentService.listBoundCompanyIds.mockReset().mockResolvedValue([]);
     mockRunSshCommand.mockReset().mockResolvedValue({ stdout: "Linux\nx86_64\n", stderr: "", code: 0 });
     mockEnvironmentService.getById.mockReset();
+    mockEnvironmentService.getCompanyRequiredEnvironmentId.mockReset().mockResolvedValue(null);
     mockEnsureOpenCodeModelConfiguredAndAvailable.mockReset();
     mockSyncInstructionsBundleConfigFromFilePath.mockImplementation((_agent, config) => config);
     mockGetTelemetryClient.mockReturnValue({ track: vi.fn() });
@@ -1792,6 +1794,88 @@ describe("agent permission routes", () => {
       }),
       { runnerResolved: true, aiConnectionInstall: undefined, createdByUserId: "board-user", responsibleUserId: "board-user", claudeLogin: { storedSessionId: null, ownerUserId: "board-user", applyExistingWithoutClaim: false } },
     );
+  });
+
+  describe("company pinned execution environment", () => {
+    const pinnedEnvironmentId = "44444444-4444-4444-8444-444444444444";
+    const otherEnvironmentId = "33333333-3333-4333-8333-333333333333";
+    const admin = {
+      type: "board",
+      userId: "board-user",
+      source: "local_implicit",
+      isInstanceAdmin: true,
+      companyIds: [companyId],
+    };
+
+    beforeEach(() => {
+      mockEnvironmentService.getCompanyRequiredEnvironmentId.mockResolvedValue(pinnedEnvironmentId);
+      mockEnvironmentService.getById.mockImplementation(async (id: string) => ({
+        id,
+        driver: "local",
+        status: "active",
+        config: {},
+      }));
+    });
+
+    it("rejects creating an agent defaulting to another environment", async () => {
+      const app = await createApp(admin);
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .post(`/api/companies/${companyId}/agents`)
+        .send({
+          name: "Builder",
+          role: "engineer",
+          adapterType: "process",
+          adapterConfig: {},
+          defaultEnvironmentId: otherEnvironmentId,
+        }));
+      expect(res.status).toBe(422);
+      expect(res.body.details?.code).toBe("environment_pinned_by_company");
+      expect(mockAgentService.create).not.toHaveBeenCalled();
+    });
+
+    it("fills an empty default environment with the pin on create", async () => {
+      const app = await createApp(admin);
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .post(`/api/companies/${companyId}/agents`)
+        .send({
+          name: "Builder",
+          role: "engineer",
+          adapterType: "process",
+          adapterConfig: {},
+        }));
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      expect(mockAgentService.create).toHaveBeenCalledWith(
+        companyId,
+        expect.objectContaining({ defaultEnvironmentId: pinnedEnvironmentId }),
+        expect.anything(),
+      );
+    });
+
+    it("rejects a PATCH switching the default to another environment", async () => {
+      mockAgentService.getById.mockResolvedValue({ ...baseAgent, defaultEnvironmentId: pinnedEnvironmentId });
+      const app = await createApp(admin);
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}`)
+        .send({ defaultEnvironmentId: otherEnvironmentId }));
+      expect(res.status).toBe(422);
+      expect(res.body.details?.code).toBe("environment_pinned_by_company");
+      expect(mockAgentService.update).not.toHaveBeenCalled();
+    });
+
+    it("turns a PATCH clearing the default into the pin", async () => {
+      mockAgentService.getById.mockResolvedValue({ ...baseAgent, defaultEnvironmentId: pinnedEnvironmentId });
+      mockAgentService.update.mockResolvedValue({ ...baseAgent, defaultEnvironmentId: pinnedEnvironmentId });
+      const app = await createApp(admin);
+      const res = await requestApp(app, (baseUrl) => request(baseUrl)
+        .patch(`/api/agents/${agentId}`)
+        .send({ defaultEnvironmentId: null }));
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(mockAgentService.update).toHaveBeenCalledWith(
+        agentId,
+        expect.objectContaining({ defaultEnvironmentId: pinnedEnvironmentId }),
+        expect.anything(),
+      );
+    });
   });
 
   it("rejects creating an agent with an unsupported default environment driver", async () => {
