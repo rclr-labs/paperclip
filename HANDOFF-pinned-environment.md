@@ -1,6 +1,26 @@
 # HANDOFF — BuenoNetworks test org + company pinned environment
 
-## START HERE — state on 2026-12-22 17:30 UTC
+## START HERE — state on 2026-12-22 23:10 UTC
+**Browser login on the pinned runner is live. The trial waits for an invited Bueno user (Rafael's decision, 12-22).**
+
+New since 17:30:
+- PR [rclr-labs/paperclip#26](https://github.com/rclr-labs/paperclip/pull/26) was merged into `evals/main` as `0ab9ce3652`, with the red test committed first. 233/233 tests pass across 8 files.
+  - The Claude setup-token (browser) login now runs on the company's **pinned SSH environment**, using `ssh -tt` to the runner (`server/src/services/setup-token-ssh-pty.ts`).
+  - It uses a throwaway HOME under `/tmp/paperclip-adapter-login/<uuid>`, removed when the session closes. Only the pin qualifies; any other SSH environment is still refused.
+  - In the agent form, the pin is the login environment.
+- **Deployed `0ab9ce3652ae70c989ec65477b14bb2bdb01eb2b`** blue/green. Health is OK on 3103 and 3101. Rollback image: `paperclip:upstream-rollback-20261222-2243`.
+  - Old image tags were pruned: the disk was at 89% and is now 58%.
+- Smoke test on the runner, as `runner` with a PTY: `claude setup-token` prints the `claude.ai/oauth/authorize` URL and "Paste code here".
+  - Not yet tested end to end through the UI. The token is stored as a secret of whoever signs in.
+- Radar `pendencias/rclr-bueno-paperclip-login` is resolved: "Wait until a Bueno user is invited".
+
+## Next, in order (supersedes the list further down)
+1. Rafael gives the Bueno emails. Invite them as **operator**, and Rafael adds each one to the Cloudflare Access allowlist. Radar `pendencias/rclr-bueno-paperclip-convites` is still open.
+2. The Bueno user goes to BUE → Agents → Coordenação → Configuration → Test environment → "Sign in with Claude". They open the URL and paste the code.
+   - If the login fails, read the server logs for lines starting `[paperclip] Setup-token login:`.
+3. Resume Coordenação and assign one trivial task. Expect `succeeded`, an `environment_leases` row with provider `ssh`, and a lease id starting `ssh://runner@bueno-runner`. Then unpause the other agents.
+
+## Earlier state — 2026-12-22 17:30 UTC
 **The feature is live, and BUE is pinned.** What remains needs a Bueno user's Claude sign-in.
 
 Done (with proof):
