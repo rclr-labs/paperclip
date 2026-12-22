@@ -33,10 +33,16 @@ export interface IssueRunOptions {
   bundledIssueCasesDir?: string;
 }
 
-/** Shell command on the worker host, in `cwd`. Non-zero exits are results, not errors. */
+/**
+ * Shell command on the worker host, in `cwd`. Non-zero exits are results, not errors.
+ * A case's checks run as a developer would run them in that repo, so the server's own
+ * `NODE_ENV=production` is dropped: under it `npm ci` skips devDependencies and React
+ * loads its production build, where `act()` does not exist and every component test fails.
+ */
 export function hostExec(command: string, cwd: string, timeoutMs: number): Promise<ExecResult> {
+  const { NODE_ENV: _serverNodeEnv, ...env } = process.env;
   return new Promise((resolve) => {
-    execFile("/bin/sh", ["-c", command], { cwd, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("/bin/sh", ["-c", command], { cwd, env, timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       const output = `${stdout}${stderr}`;
       if (!err) return resolve({ exitCode: 0, output });
       const code = (err as { code?: unknown }).code;

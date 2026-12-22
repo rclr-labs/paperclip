@@ -188,12 +188,15 @@ describe("worktree replay runner (#19)", () => {
     expect(f.judged).toEqual([]);
   });
 
-  it("removes the worktree and its branch from the main clone afterwards", async () => {
+  it("removes the worktree, its branch and any rescue branch the host made for the issue from the main clone afterwards", async () => {
+    // The host quarantines a dirty worktree on paperclip/rescue/<issue>/<time>; left behind, a later
+    // replay in the same repo could read this run's answer with `git log --all`.
     const f = fakes();
     await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: CASE, agentId: TWIN });
-    expect(f.commands.slice(-2)).toEqual([
+    expect(f.commands.slice(-3)).toEqual([
       { command: `git worktree remove --force -- '${WORKTREE}'`, cwd: REPO },
       { command: "git branch -D -- 'HUB-9-eval'", cwd: REPO },
+      { command: "git for-each-ref --format='delete %(refname)' 'refs/heads/paperclip/rescue/HUB-9/' | git update-ref --stdin", cwd: REPO },
     ]);
   });
 
@@ -209,6 +212,6 @@ describe("worktree replay runner (#19)", () => {
     expect(result.verdict.outcome).toBe("failed");
     expect(result.verdict.failures).toContainEqual(expect.stringMatching(/did not finish within 5 minutes/));
     expect(f.updates).toContainEqual({ status: "cancelled" });
-    expect(f.commands.at(-2)?.command).toMatch(/^git worktree remove/);
+    expect(f.commands.at(-3)?.command).toMatch(/^git worktree remove/);
   });
 });

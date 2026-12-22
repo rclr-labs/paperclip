@@ -8,7 +8,53 @@ AFK implementation, branch `evals/main` (worktree
 `/Users/rafaelnc/apps/paperclip-wt/evals-main`). Fork master needs PR #10 first
 (Radar `pendencias/rclr-paperclip-evals-merge-master`).
 
-## START HERE — state on 2026-12-21 19:00 UTC (supersedes "Production", "Waiting on Rafael" and the last "Next" below)
+## START HERE — state on 2026-12-22 02:50 UTC (supersedes every older "START HERE", "Production", "Waiting" and "Next" below)
+**Live: `109543051d`** (deployed 2026-12-22 02:10 UTC, rollback image `paperclip:upstream-rollback-20261222-0210` =
+`ded414619e`; older rollbacks kept: `…-20261221-2259` = `401dddf2f9`, `paperclip:evals-a82b85d5ac`).
+December eval spend: see `select sum(spent_usd) from plugin_agent_evals_1a9341c5d7.eval_runs where created_at>='2026-12-01'`
+($42.26 on 2026-12-22 02:55 UTC: $41.61 this session, $18.78 layer 2 + $22.82 layer 1; $200 approved).
+
+Done on 12-21/22 (session `local_3879373a`):
+- Deployed `ded414619e` (the 4 fixes of 12-21), then `109543051d` with two new fixes, each red first:
+  - `5ac93036fa`/`94b4e3a638`: replay checks no longer inherit the server's `NODE_ENV=production` (React's production
+    build has no `act()`, npm ci skips devDependencies). It made every ekos component test fail and "defect put back"
+    checks pass for free.
+  - `0483a9573e`/`109543051d`: replay cleanup also deletes the host's `paperclip/rescue/<issue>/…` branches (one
+    leaked the embedded answer into the shared fixture clone).
+- **Layer 2, all 11 replays + 10 synthetics queued from the UI** (runs `9bfc256d be02f944 7368dee8 395a5c7d ef0a106e
+  f07e597d c622115e 55b0fc4b 23f71b2d f2e4069c e2ee681f`; re-runs after the fix `ed59df11 c839dd6d ffd41693`). Final:
+  replays 10/11 passed (hub-67 failed: agent posted its `not_ready` review but left the issue `in_progress`, 60-min
+  timeout); synthetics 9/10 passed (`synthetic-api-tests-follow-docs` failed: agent changed `src/` and set `blocked`).
+  Every worktree and branch was removed (checked on all 6 fixture clones).
+- **#15 at 5/0.8** (runs `ee45aae4 c1310f45 b78537b4 6c9e5164 1037adb4`): backend, quality-orchestrator, tech-lead
+  admitted 5/5 vs 0/5; qa-veredito 4/5 vs 0/5 (admitted at the threshold); test-basis-analyst 0/5 vs 0/5 (with
+  instructions the agent flags AC1 as blocking every time). Priority orders stored for the 5 roles (own scenario first).
+  3 new ablated twins hired with Rafael's OK (QA Automation, Tech Lead, Test Basis Analyst); all `ready` at once.
+- **#14 live:** `backend-entrega-sem-teste` admitted once (`c3346968`); a trivial edit queued gate `c8a75f66`
+  (trigger gate, 5/0.8): passed 5/5 vs 0/5, $2.92, judged hash `379213ff…`. **No new twin was needed**: the heartbeat
+  digest does not read instruction contents (not seen on Backend Engineer, whose bundle is `managed`; the trap below was about `delegated` bindings). Restore was not exercised (no regression).
+  Edit reverted to `f80aa0f1…`; the revert queued gate `f1b7a2c4` (expected: the last good hash was the edited one), which passed 5/5 vs 0/5, $2.92.
+
+Issues: closed #15, #18, #19 with run ids/cost; commented #14, #17, #23 (kept open); opened #25.
+
+Open / next:
+1. Host defect #25 (server, not the plugin): the dirty-worktree quarantine runs `git commit` without an identity, so in the
+   container it fails ("Author identity unknown"), the heartbeat run fails with `workspace_validation_failed` and the
+   worktree loses the agent's commit before scoring (HUB-128, 2026-12-22). Fix in `server/src/services/workspace-runtime.ts`
+   (pass `-c user.name/-c user.email`) or set a git identity for `node` in the image.
+2. #17 stays open: mobile, embedded, backend, api-functional and e2e still have no replay case.
+3. #14 stays open: automatic restore is not built (Radar `pendencias/rclr-paperclip-evals-auto-restore`); the Restore
+   button has never run live.
+4. #23 open: the replay form ("pick closed issues") and the YAML import box were never exercised live.
+5. Issue runs have no run-level verdict (the agent tab shows "completed" for a run with failed cases).
+
+New traps:
+- A cold build plus the export needs ~45 GB; on 12-21 it filled the disk to 286 MB free. Prune and drop old images first.
+- `ssh agentes` drops now and then (port 2222 timeouts): start long jobs with `sudo nohup setsid … &`.
+- `pkill -f "docker build …"` over ssh also matches the ssh command itself and kills the session.
+- Replay cases with long `max_wait_minutes` hold the serial queue (hub-67 held it 60 min).
+
+## Previous START HERE — state on 2026-12-21 19:00 UTC
 **Layer 2 works end to end.** Run `d1a60d75` (`synthetic-tech-lead-conflicting-requirements`) passed: $0.45
 ($0.31 agent + judge), 1 min, 4 checks, 2/2 criteria. Worktree and branch were created, then removed (watched
 live every 5 s; `git worktree list` is back to `main` only).
@@ -55,7 +101,7 @@ New traps:
   are not used; the registered ones are the two "… Copy" agents. Do not terminate the Copies.
 - Read-only helpers (`q.sh` SQL, `runs.sh`, `watch.sh` timeline) are in the side-session notes folder
   `local_c1e1c9c0-23e4-4d22-9947-b58309097732`. They call each other by their old scratchpad path: fix `S=` first.
-- On agents with a `delegated` binding, each instruction edit changes the digest and needs new twin approvals
+- (Not seen on 12-22 on a `managed` agent: the edit kept the twin digest.) On agents with a `delegated` binding, each instruction edit changes the digest and needs new twin approvals
   before the gate can run.
 - That same failed run left the real Quality Orchestrator in status `error` (still so on 12-21).
 

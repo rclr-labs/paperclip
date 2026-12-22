@@ -98,3 +98,18 @@ describe("issue eval runs (layer 2, #19)", () => {
     expect(h.finished[0]!.status).toBe("completed");
   });
 });
+
+describe("hostExec", () => {
+  it("runs a case's checks without the server's NODE_ENV=production (React's production build has no act(), and npm ci would skip devDependencies)", async () => {
+    const { hostExec } = await import("../src/issue-evals/execute-issue-run.js");
+    const before = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const r = await hostExec('printf "%s" "${NODE_ENV-unset}"', process.cwd(), 10_000);
+      expect(r).toEqual({ exitCode: 0, output: "unset" });
+    } finally {
+      if (before === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = before;
+    }
+  });
+});
