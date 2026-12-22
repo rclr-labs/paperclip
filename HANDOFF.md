@@ -32,18 +32,21 @@ Done on 12-21/22 (session `local_3879373a`):
   3 new ablated twins hired with Rafael's OK (QA Automation, Tech Lead, Test Basis Analyst); all `ready` at once.
 - **#14 live:** `backend-entrega-sem-teste` admitted once (`c3346968`); a trivial edit queued gate `c8a75f66`
   (trigger gate, 5/0.8): passed 5/5 vs 0/5, $2.92, judged hash `379213ff…`. **No new twin was needed**: the heartbeat
-  digest does not read instruction contents (the old trap below was wrong). Restore was not exercised (no regression).
+  digest does not read instruction contents (not seen on Backend Engineer, whose bundle is `managed`; the trap below was about `delegated` bindings). Restore was not exercised (no regression).
   Edit reverted to `f80aa0f1…`; the revert queued gate `f1b7a2c4` (expected: the last good hash was the edited one), which passed 5/5 vs 0/5, $2.92.
 
+Issues: closed #15, #18, #19 with run ids/cost; commented #14, #17, #23 (kept open); opened #25.
+
 Open / next:
-1. Host defect (server, not the plugin): the dirty-worktree quarantine runs `git commit` without an identity, so in the
+1. Host defect #25 (server, not the plugin): the dirty-worktree quarantine runs `git commit` without an identity, so in the
    container it fails ("Author identity unknown"), the heartbeat run fails with `workspace_validation_failed` and the
    worktree loses the agent's commit before scoring (HUB-128, 2026-12-22). Fix in `server/src/services/workspace-runtime.ts`
    (pass `-c user.name/-c user.email`) or set a git identity for `node` in the image.
 2. #17 stays open: mobile, embedded, backend, api-functional and e2e still have no replay case.
 3. #14 stays open: automatic restore is not built (Radar `pendencias/rclr-paperclip-evals-auto-restore`); the Restore
    button has never run live.
-4. Issue runs have no run-level verdict (the agent tab shows "completed" for a run with failed cases).
+4. #23 open: the replay form ("pick closed issues") and the YAML import box were never exercised live.
+5. Issue runs have no run-level verdict (the agent tab shows "completed" for a run with failed cases).
 
 New traps:
 - A cold build plus the export needs ~45 GB; on 12-21 it filled the disk to 286 MB free. Prune and drop old images first.
@@ -98,7 +101,7 @@ New traps:
   are not used; the registered ones are the two "… Copy" agents. Do not terminate the Copies.
 - Read-only helpers (`q.sh` SQL, `runs.sh`, `watch.sh` timeline) are in the side-session notes folder
   `local_c1e1c9c0-23e4-4d22-9947-b58309097732`. They call each other by their old scratchpad path: fix `S=` first.
-- (Wrong, see 12-22: an instruction edit did not change the twin digest.) On agents with a `delegated` binding, each instruction edit changes the digest and needs new twin approvals
+- (Not seen on 12-22 on a `managed` agent: the edit kept the twin digest.) On agents with a `delegated` binding, each instruction edit changes the digest and needs new twin approvals
   before the gate can run.
 - That same failed run left the real Quality Orchestrator in status `error` (still so on 12-21).
 
