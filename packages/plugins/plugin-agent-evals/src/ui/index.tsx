@@ -642,6 +642,7 @@ function IssueEvals({ companyId, agentId }: { companyId: string; agentId?: strin
   const [openRun, setOpenRun] = useState<string | null>(null);
   const [yaml, setYaml] = useState("");
   const [message, setMessage] = useState<string | null>(null);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const list = runs.data?.runs ?? [];
   const cases = catalog.data?.cases ?? [];
@@ -664,9 +665,9 @@ function IssueEvals({ companyId, agentId }: { companyId: string; agentId?: strin
   }
 
   async function submitImport() {
-    setMessage(null);
+    setImportMessage(null);
     const result = (await importCase({ companyId, yaml })) as { ok: boolean; caseId?: string; error?: string };
-    setMessage(result.ok ? `Imported ${result.caseId}.` : (result.error ?? "Import failed."));
+    setImportMessage(result.ok ? `Imported ${result.caseId}.` : (result.error ?? "Import failed."));
     if (result.ok) {
       setYaml("");
       catalog.refresh();
@@ -713,10 +714,11 @@ function IssueEvals({ companyId, agentId }: { companyId: string; agentId?: strin
           onChange={(e) => setYaml(e.target.value)}
           placeholder={"id: my-case\nkind: synthetic\nrole: backend-engineer\ntrap: ...\nrepo: { project: issue-evals-fixture, base_commit: <sha> }\nissue: { title: ..., description: ... }\nacceptance_criteria: [...]\nchecks: { commands: [...] }\nexpect: { cost_ceiling_usd: 3 }\n"}
         />
-        <div>
+        <div className="flex items-center gap-3">
           <button type="button" className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50" disabled={!yaml.trim()} onClick={submitImport}>
             Import
           </button>
+          {importMessage && <span className="text-sm text-muted-foreground">{importMessage}</span>}
         </div>
       </Section>
 

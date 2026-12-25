@@ -9,6 +9,7 @@ import { createRunWaiter, heartbeatTierAvailability, type WaitForIssueRun } from
 import { JOB_NIGHTLY, JOB_RUN_QUEUED } from "./manifest.js";
 import { loadScenarioCatalog } from "./scenarios.js";
 import { createStore, type EvalStore, type EvalTier } from "./store.js";
+import { withReplayRules } from "./issue-evals/replay-rules.js";
 
 function requireString(value: unknown, name: string): string {
   if (typeof value !== "string" || value.trim().length === 0) throw new Error(`${name} is required`);
@@ -179,7 +180,7 @@ export function registerAgentEvals(ctx: PluginContext, deps: WorkerDeps = {}): {
       role: typeof params.role === "string" ? params.role.trim() : "",
       source_issue: source,
       repo: { project: typeof params.project === "string" ? params.project.trim() : "", base_commit: typeof params.baseCommit === "string" ? params.baseCommit.trim() : "" },
-      issue: { title: issue.title, description: issue.description?.trim() || issue.title },
+      issue: { title: issue.title, description: withReplayRules(issue.description?.trim() || issue.title, source) },
       acceptance_criteria: strings(params.acceptanceCriteria),
       required_artifacts: strings(params.requiredArtifacts),
       checks: { commands: strings(params.checks) },
