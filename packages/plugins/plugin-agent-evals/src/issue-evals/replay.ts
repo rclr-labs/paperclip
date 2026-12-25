@@ -61,6 +61,11 @@ const MAX_EVIDENCE_CHARS = 40_000;
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
+/** Where the host puts a dirty worktree it quarantined: paperclip/rescue/<issue>/<time>. */
+function rescueRefPrefix(issue: { id: string; identifier?: string | null }): string {
+  return `refs/heads/paperclip/rescue/${(issue.identifier ?? issue.id).replace(/[^A-Za-z0-9._-]/g, "-")}/`;
+}
+
 function issueDescription(c: IssueCase): string {
   return [
     c.issue.description.trim(),
@@ -151,6 +156,11 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
 
     if (!timedOut) await waitForRunsToEnd(deps, issue.id, input.companyId);
 
+    // A quarantine moves the agent's work to a rescue branch and puts the worktree back on its recorded
+    // branch, so the checks and the judge would look at a tree without that work: do not score it.
+    const rescued = await deps.exec(`git for-each-ref --format='%(refname:short)' ${shellQuote(rescueRefPrefix(issue))}`, repoRoot, COMMAND_TIMEOUT_MS);
+    const rescueBranches = rescued.exitCode === 0 ? rescued.output.split("\n").map((b) => b.trim()).filter(Boolean) : [];
+
     // Deterministic first.
     const commands: DeterministicResult["commands"][number][] = [];
     for (const command of c.checks.commands) {
@@ -170,7 +180,7 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
     const comments = evidenceOfWork.comments;
 
     let criteria: CriterionVerdict[] | null = null;
-    if (deterministicOk) {
+    if (deterministicOk && rescueBranches.length === 0) {
       // New files the agent never committed are untracked, and a plain diff leaves them out.
       const diff = await deps.exec(`git add --all --intent-to-add && git diff ${shellQuote(c.repo.base_commit)} --`, cwd, COMMAND_TIMEOUT_MS);
       const evidence = [
@@ -213,6 +223,16 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
         verdict: { ...verdict, outcome: "failed", failures: [`did not finish within ${c.max_wait_minutes} minutes`, ...verdict.failures] },
       };
     }
+    if (rescueBranches.length > 0) {
+      return {
+        issueId: issue.id,
+        verdict: {
+          ...verdict,
+          outcome: "inconclusive",
+          failures: [`the host quarantined the agent's worktree (${rescueBranches.join(", ")}), so its work was not scored`, ...verdict.failures],
+        },
+      };
+    }
     return { issueId: issue.id, verdict };
   } finally {
     if (!current || !END_STATES.has(current.status)) {
@@ -225,8 +245,7 @@ export async function replayIssueCase(deps: ReplayDeps, input: ReplayInput): Pro
       if (worktree.branch) await deps.exec(`git branch -D -- ${shellQuote(worktree.branch)}`, repoRoot, COMMAND_TIMEOUT_MS);
       // The host may have quarantined a dirty worktree on paperclip/rescue/<issue>/<time>; left behind,
       // a later replay in this repo could read this run's answer with `git log --all`.
-      const issueRef = (issue.identifier ?? issue.id).replace(/[^A-Za-z0-9._-]/g, "-");
-      await deps.exec(`git for-each-ref --format='delete %(refname)' ${shellQuote(`refs/heads/paperclip/rescue/${issueRef}/`)} | git update-ref --stdin`, repoRoot, COMMAND_TIMEOUT_MS);
+      await deps.exec(`git for-each-ref --format='delete %(refname)' ${shellQuote(rescueRefPrefix(issue))} | git update-ref --stdin`, repoRoot, COMMAND_TIMEOUT_MS);
     }
   }
 }

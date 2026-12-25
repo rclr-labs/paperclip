@@ -16,6 +16,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AdapterRuntimeServiceReport } from "@paperclipai/adapter-utils";
+import { GIT_SYNC_COMMIT_IDENTITY_ARGS } from "@paperclipai/adapter-utils/git-workspace-sync";
 import type { Db } from "@paperclipai/db";
 import { executionWorkspaces, issueComments, issues, projectWorkspaces, workspaceRuntimeServices } from "@paperclipai/db";
 import {
@@ -1829,7 +1830,9 @@ async function quarantineDirtyWorktreeBranchIncoherence(input: {
     });
     await recordGitOperation(input.recorder, {
       phase: input.phase ?? "worktree_prepare",
+      // The server often runs in a container with no git identity; without one the commit fails.
       args: [
+        ...GIT_SYNC_COMMIT_IDENTITY_ARGS,
         "commit",
         "-m",
         "Paperclip dirty workspace rescue",

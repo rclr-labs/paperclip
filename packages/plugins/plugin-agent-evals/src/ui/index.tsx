@@ -487,7 +487,7 @@ interface IssueReport {
 const OUTCOME_HELP: Record<IssueReport["outcome"], string> = {
   passed: "Checks, acceptance criteria and process checks all passed.",
   failed: "At least one check, acceptance criterion or process check failed.",
-  inconclusive: "Deterministic checks passed but the criteria could not be graded.",
+  inconclusive: "The criteria could not be graded, or the host quarantined the agent's work before scoring.",
   not_run: "Not run: the case's cost ceiling no longer fit the run's spend cap.",
   error: "The case could not run (environment or setup error).",
 };
