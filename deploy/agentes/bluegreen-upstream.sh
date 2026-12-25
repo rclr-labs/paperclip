@@ -22,7 +22,7 @@ wait_health() { # port expected_sha timeout_s
     if [[ "$body" == '{"status":"ok"'* && "$body" == *"\"commit\":\"$sha\""* && "$body" == *'"bootstrapStatus":"ready"'* ]]; then
       log "health ok on $port: $body"; return 0
     fi
-    sleep 5
+    sleep 1
   done
   log "health FAILED on $port; last body: ${body:-<none>}"; return 1
 }
