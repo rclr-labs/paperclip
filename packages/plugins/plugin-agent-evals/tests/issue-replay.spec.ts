@@ -36,7 +36,7 @@ const RUN_LOG =
   + line({ type: "assistant", message: { content: [{ type: "tool_use", id: "t2", name: "Edit", input: { file: "a" } }] } })
   + line({ type: "result", subtype: "success", is_error: false, result: "done", total_cost_usd: 0.4, num_turns: 7, usage: { input_tokens: 100, output_tokens: 20 } });
 
-function fakes(opts: { finalStatus?: string | null; workspaceCwd?: string; existing?: string[]; testExit?: number } = {}) {
+function fakes(opts: { finalStatus?: string | null; workspaceCwd?: string; existing?: string[]; testExit?: number; rescueBranches?: string } = {}) {
   const created: Array<Record<string, unknown>> = [];
   const updates: Array<Record<string, unknown>> = [];
   const commands: Array<{ command: string; cwd: string }> = [];
@@ -80,6 +80,7 @@ function fakes(opts: { finalStatus?: string | null; workspaceCwd?: string; exist
     exec: async (command, cwd) => {
       commands.push({ command, cwd });
       if (command.startsWith("pnpm test")) return { exitCode: opts.testExit ?? 0, output: "ok" };
+      if (command.startsWith("git for-each-ref --format='%(refname:short)'")) return { exitCode: 0, output: opts.rescueBranches ?? "" };
       if (command.includes("git diff")) return { exitCode: 0, output: "+ new criterion covered" };
       return { exitCode: 0, output: "" };
     },
@@ -186,6 +187,17 @@ describe("worktree replay runner (#19)", () => {
     const result = await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: { ...CASE, required_artifacts: [] }, agentId: TWIN });
     expect(result.verdict.outcome).toBe("failed");
     expect(f.judged).toEqual([]);
+  });
+
+  it("is inconclusive when the host quarantined the agent's work: the worktree no longer holds what the agent made", async () => {
+    for (const testExit of [0, 1]) {
+      const f = fakes({ testExit, rescueBranches: "paperclip/rescue/HUB-9/20261222T010203Z" });
+      const result = await replayIssueCase(f.deps, { companyId: COMPANY, issueCase: { ...CASE, required_artifacts: [] }, agentId: TWIN });
+      expect(result.verdict.outcome).toBe("inconclusive");
+      expect(result.verdict.failures[0]).toContain("paperclip/rescue/HUB-9/20261222T010203Z");
+      expect(f.judged).toEqual([]);
+      expect(f.commands.at(-1)?.command).toContain("git update-ref --stdin");
+    }
   });
 
   it("removes the worktree, its branch and any rescue branch the host made for the issue from the main clone afterwards", async () => {

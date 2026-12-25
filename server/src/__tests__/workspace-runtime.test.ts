@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parse as parseEnvContents } from "dotenv";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   activityLog,
   agents,
@@ -6374,6 +6374,39 @@ describeEmbeddedPostgres("workspace dirty quarantine branch repair", () => {
         }),
       }),
     ]));
+  }, 20_000);
+
+  it("commits the rescue on a host without a git identity", async () => {
+    const expectedBranch = "PAP-460-recorded";
+    const actualBranch = "PAP-460-live";
+    const { repoRoot, worktreePath } = await createDirtyMismatchRepo({ expectedBranch, actualBranch });
+    const ids = await seedDirtyQuarantineRecords({
+      repoRoot,
+      worktreePath,
+      expectedBranch,
+      actualBranch,
+      sourceIdentifier: "PAP-460",
+      claimant: "none",
+    });
+    // Same as the server container: no identity in any config or env, and none can be guessed.
+    await runGit(repoRoot, ["config", "--unset", "user.name"]);
+    await runGit(repoRoot, ["config", "--unset", "user.email"]);
+    await runGit(repoRoot, ["config", "user.useConfigOnly", "true"]);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"]) {
+      vi.stubEnv(key, undefined);
+    }
+    try {
+      const restored = await restoreDirtyQuarantine({ repoRoot, worktreePath, expectedBranch, actualBranch, ids });
+      expect(restored?.branchName).toBe(expectedBranch);
+      const rescueBranch = await readGit(repoRoot, ["for-each-ref", "--format=%(refname:short)", "refs/heads/paperclip/rescue/PAP-460/"]);
+      await expect(readGit(repoRoot, ["show", `${rescueBranch}:untracked.txt`])).resolves.toBe("dirty untracked work");
+      await expect(readGit(repoRoot, ["log", "-1", "--format=%an <%ae>|%cn <%ce>", rescueBranch]))
+        .resolves.toBe("Paperclip <noreply@paperclip.ing>|Paperclip <noreply@paperclip.ing>");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 20_000);
 
   it("quarantines a worktree wedged mid-rebase and clears the interrupted rebase state", async () => {
