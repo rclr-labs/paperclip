@@ -206,10 +206,15 @@ describe("queue-run guards", () => {
     expect(stored).toMatchObject({
       id: "replay-hub-42", kind: "replay", role: "backend-engineer", source_issue: "HUB-42",
       repo: { project: "ekos-demo", base_commit: "0123abcd" },
-      issue: { title: "Add export", description: "Export the spray log as CSV." },
+      issue: { title: "Add export" },
       acceptance_criteria: ["CSV has one row per reading"], required_artifacts: ["docs/export.md"], checks: { commands: ["npm test"] },
     });
     expect(stored.expect.cost_ceiling_usd).toBe(4);
+    // The original text may ask for sub-issues or a PR: a replay must not act outside its worktree.
+    expect(stored.issue.description).toMatch(/^Export the spray log as CSV\.\n\n## Replay rules\n/);
+    expect(stored.issue.description).toMatch(/replay of a closed issue \(HUB-42\)/);
+    expect(stored.issue.description).toMatch(/Do not create issues/);
+    expect(stored.issue.description).toMatch(/Do not push/);
   });
 
   it("lists the bundled synthetic trap cases with their source and trap (#18)", async () => {
